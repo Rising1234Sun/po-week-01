@@ -1,0 +1,752 @@
+"""Five orthogonal options trading strategies (Slots O1-O5) for predicted-options-all-week-01.
+
+Slot profiles:
+  O1: US Equity Trend Leader Intraday Delta Momentum (+ light high-conviction Deribit overlay)
+  O2: Deribit 24/7 Crypto Options Vol-Breakout & Directional Trend (+ NYSE grid anchor)
+  O3: US Index & Mega-Cap Intraday Extreme Mean-Reversion High-Gamma Sniper
+  O4: Deribit High-IV OTM European Cash-Settled Theta Harvester (short vol) + NYSE grid anchor
+  O5: Low-Frequency High-Conviction Cross-Asset Championship Sniper (leaderboard-aware)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import math
+from typing import Any
+
+from client import AccountSnapshot, PositionSnapshot
+from feeds import CryptoSignalRow, EquitySignalRow, OptionQuote
+from pricing import parse_contract
+from risk import (
+    MAX_SHORT_MARGIN_FRAC,
+    MAX_SPREAD_RATIO,
+    MIN_US_EXPIRY_DATE,
+    is_us_regular_session,
+    minutes_since_us_open,
+    validate_option_candidate,
+)
+
+
+@dataclass(frozen=True)
+class SlotConfig:
+    slot_id: str
+    desk_name: str
+    daily_loss_limit: float
+    daily_profit_lock: float
+    max_open_positions: int
+    per_trade_equity_frac: float
+    max_total_premium_frac: float
+    allow_short_deribit: bool
+    option_sl_pct: float
+    option_tp_pct: float
+    trail_arm_pct: float
+    trail_giveback_pct: float
+    max_hold_minutes: int
+    min_hold_minutes: int
+    max_spread_entry: float
+
+
+SLOT_CONFIGS: dict[str, SlotConfig] = {
+    "O1": SlotConfig(
+        slot_id="O1",
+        desk_name="Alderbrook Capital",
+        daily_loss_limit=0.015,
+        daily_profit_lock=0.036,
+        max_open_positions=2,
+        per_trade_equity_frac=0.095,
+        max_total_premium_frac=0.20,
+        allow_short_deribit=False,
+        option_sl_pct=0.16,
+        option_tp_pct=0.45,
+        trail_arm_pct=0.16,
+        trail_giveback_pct=0.08,
+        max_hold_minutes=340,
+        min_hold_minutes=15,
+        max_spread_entry=0.035,
+    ),
+    "O2": SlotConfig(
+        slot_id="O2",
+        desk_name="Crestline Partners",
+        daily_loss_limit=0.015,
+        daily_profit_lock=0.032,
+        max_open_positions=2,
+        per_trade_equity_frac=0.085,
+        max_total_premium_frac=0.20,
+        allow_short_deribit=True,
+        option_sl_pct=0.17,
+        option_tp_pct=0.42,
+        trail_arm_pct=0.15,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=720,
+        min_hold_minutes=30,
+        max_spread_entry=0.038,
+    ),
+    "O3": SlotConfig(
+        slot_id="O3",
+        desk_name="Northwind Desk",
+        daily_loss_limit=0.014,
+        daily_profit_lock=0.028,
+        max_open_positions=2,
+        per_trade_equity_frac=0.09,
+        max_total_premium_frac=0.18,
+        allow_short_deribit=False,
+        option_sl_pct=0.15,
+        option_tp_pct=0.26,
+        trail_arm_pct=0.12,
+        trail_giveback_pct=0.055,
+        max_hold_minutes=95,
+        min_hold_minutes=8,
+        max_spread_entry=0.035,
+    ),
+    "O4": SlotConfig(
+        slot_id="O4",
+        desk_name="Harborview Group",
+        daily_loss_limit=0.015,
+        daily_profit_lock=0.028,
+        max_open_positions=2,
+        per_trade_equity_frac=0.08,
+        max_total_premium_frac=0.20,
+        allow_short_deribit=True,
+        option_sl_pct=0.80,    # Short leg buy-to-close if mark rises +80% above entry bid
+        option_tp_pct=0.65,    # Buy-to-close profit target (or expire worthless at $0 fee!)
+        trail_arm_pct=0.40,
+        trail_giveback_pct=0.18,
+        max_hold_minutes=4320, # Allow multi-day European cash-settled carry to expiry
+        min_hold_minutes=60,
+        max_spread_entry=0.042,
+    ),
+    "O5": SlotConfig(
+        slot_id="O5",
+        desk_name="Clearwater Asset",
+        daily_loss_limit=0.017,
+        daily_profit_lock=0.048,
+        max_open_positions=1,
+        per_trade_equity_frac=0.16,
+        max_total_premium_frac=0.18,
+        allow_short_deribit=False,
+        option_sl_pct=0.105,   # -10.5% on 16% premium = -1.68% equity max risk
+        option_tp_pct=0.40,
+        trail_arm_pct=0.15,
+        trail_giveback_pct=0.065,
+        max_hold_minutes=320,
+        min_hold_minutes=20,
+        max_spread_entry=0.028,
+    ),
+}
+
+
+@dataclass
+class TradeProposal:
+    symbol: str
+    side: str               # "buy" or "sell"
+    notional_usd: float
+    unit_price: float       # expected ask (buy) or bid (sell)
+    score: float
+    rationale: str
+    is_us_anchor: bool = False
+
+
+@dataclass
+class ExitDecision:
+    symbol: str
+    reason: str
+
+
+def pick_best_us_contract(
+    chain: list[OptionQuote],
+    option_type: str,
+    delta_min: float,
+    delta_max: float,
+    max_spread: float,
+    prefer_shorter: bool = False,
+) -> OptionQuote | None:
+    """Select the tightest-spread, highest-liquidity US contract in the target Delta band."""
+    scored: list[tuple[float, OptionQuote]] = []
+    for q in chain:
+        if q.contract.option_type != option_type:
+            continue
+        if q.contract.expiry_date < MIN_US_EXPIRY_DATE:
+            continue
+        chk = validate_option_candidate(q, max_spread_ratio=min(max_spread, MAX_SPREAD_RATIO))
+        if not chk.ok:
+            continue
+        ad = abs(q.delta)
+        if not (delta_min <= ad <= delta_max):
+            continue
+        target_d = 0.5 * (delta_min + delta_max)
+        # Prefer ultra-tight spread, strong open interest, clean delta match
+        dte_pen = 0.0 if prefer_shorter else (0.0 if q.contract.expiry_date == "2027-01-15" else 0.15)
+        if prefer_shorter and q.contract.expiry_date > "2027-01-15":
+            dte_pen = 0.35
+        oi_bonus = min(1.0, math.log10(max(10.0, q.open_interest)) / 4.5)
+        quality = (
+            -q.spread_ratio * 40.0
+            - abs(ad - target_d) * 3.0
+            - chk.roundtrip_friction * 20.0
+            + oi_bonus * 0.6
+            - dte_pen
+        )
+        scored.append((quality, q))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored[0][1]
+
+
+def pick_best_deribit_long(
+    books: list[OptionQuote],
+    coin: str,
+    option_type: str,
+    delta_min: float,
+    delta_max: float,
+    max_spread: float,
+    allowed_expiries: tuple[str, ...] = ("2027-01-08", "2027-01-29"),
+) -> OptionQuote | None:
+    """Select tight-spread, low-fee-ratio Deribit long option."""
+    und = f"{coin}-USD"
+    scored: list[tuple[float, OptionQuote]] = []
+    for q in books:
+        if q.contract.underlying != und or q.contract.option_type != option_type:
+            continue
+        if q.contract.expiry_date not in allowed_expiries:
+            continue
+        chk = validate_option_candidate(q, max_spread_ratio=min(max_spread, MAX_SPREAD_RATIO))
+        if not chk.ok:
+            continue
+        ad = abs(q.delta)
+        if not (delta_min <= ad <= delta_max):
+            continue
+        target_d = 0.5 * (delta_min + delta_max)
+        oi_bonus = min(0.8, math.log10(max(1.0, q.open_interest + 1.0)) / 3.0)
+        # Favor lower roundtrip friction (spread + Deribit 0.03% coin fee)
+        quality = (
+            -chk.roundtrip_friction * 45.0
+            - q.spread_ratio * 35.0
+            - abs(ad - target_d) * 2.5
+            + oi_bonus * 0.4
+        )
+        scored.append((quality, q))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored[0][1]
+
+
+def pick_best_deribit_short_theta(
+    books: list[OptionQuote],
+    coin: str,
+    option_type: str,
+    rv_ann: float,
+    now_utc: datetime,
+    max_spread: float = 0.042,
+) -> OptionQuote | None:
+    """Select high-IV OTM Deribit European cash-settled option for Slot O4 Theta harvest."""
+    und = f"{coin}-USD"
+    allowed_expiries = ("2026-12-30", "2026-12-31", "2027-01-01", "2027-01-08")
+    scored: list[tuple[float, OptionQuote]] = []
+    for q in books:
+        if q.contract.underlying != und or q.contract.option_type != option_type:
+            continue
+        if q.contract.expiry_date not in allowed_expiries:
+            continue
+        hrs_left = (q.contract.expiry_utc - now_utc).total_seconds() / 3600.0
+        if hrs_left < 18.0 or hrs_left > 280.0:
+            continue
+        chk = validate_option_candidate(
+            q,
+            max_spread_ratio=min(max_spread, MAX_SPREAD_RATIO),
+            max_roundtrip_friction=0.08,
+            min_deribit_bid_btc=320.0,
+            min_deribit_bid_eth=16.0,
+            allow_short=True,
+        )
+        if not chk.ok:
+            continue
+        ad = abs(q.delta)
+        if not (0.14 <= ad <= 0.30):
+            continue
+        # Require IV premium over realized volatility OR elevated absolute IV
+        iv_rv = q.iv / max(0.25, rv_ann)
+        if iv_rv < 1.08 and q.iv < 0.58:
+            continue
+        # Require minimum OTM safety cushion >= 4.0% from spot
+        otm_dist = abs(q.contract.strike - q.underlying_price) / max(1.0, q.underlying_price)
+        if otm_dist < 0.04:
+            continue
+        theta_yield = abs(q.theta_per_day) / max(1.0, q.underlying_price) * 365.0
+        quality = (
+            theta_yield * 15.0
+            + (iv_rv - 1.0) * 2.5
+            - q.spread_ratio * 35.0
+            - abs(ad - 0.22) * 3.0
+        )
+        scored.append((quality, q))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored[0][1]
+
+
+def evaluate_exits(
+    cfg: SlotConfig,
+    positions: list[PositionSnapshot],
+    pos_meta: dict[str, dict[str, Any]],
+    equities: dict[str, EquitySignalRow],
+    cryptos: dict[str, CryptoSignalRow],
+    now_utc: datetime,
+) -> list[ExitDecision]:
+    """Evaluate stop-loss, trailing profit lock, time-stop, and short-strike breach."""
+    exits: list[ExitDecision] = []
+    now_ts = now_utc.timestamp()
+
+    for p in positions:
+        if abs(p.qty) < 1e-12:
+            continue
+        parsed = parse_contract(p.symbol)
+        if parsed is None:
+            continue
+        meta = pos_meta.setdefault(p.symbol, {
+            "opened_ts": now_ts,
+            "peak_pnl_pct": 0.0,
+            "is_us_anchor": False,
+        })
+        held_min = (now_ts - float(meta.get("opened_ts", now_ts))) / 60.0
+        is_short = p.qty < 0.0
+        mark = p.mark_price if (p.mark_price and p.mark_price > 0.0) else p.avg_cost
+        if p.avg_cost <= 0.0:
+            continue
+
+        if is_short:
+            # Short option: profit when mark falls below entry avg_cost
+            pnl_pct = (p.avg_cost - mark) / p.avg_cost
+        else:
+            # Long option: profit when mark rises above entry avg_cost
+            pnl_pct = (mark - p.avg_cost) / p.avg_cost
+
+        peak_pct = max(float(meta.get("peak_pnl_pct", 0.0)), pnl_pct)
+        meta["peak_pnl_pct"] = peak_pct
+
+        # US grid anchor trades exit cleanly after 12 min or small gain/loss
+        if meta.get("is_us_anchor") and (held_min >= 12.0 or pnl_pct >= 0.03 or pnl_pct <= -0.04):
+            exits.append(ExitDecision(p.symbol, f"us_anchor_complete_{pnl_pct:+.3f}"))
+            continue
+
+        # 1. Hard option stop-loss (short legs get wider relative stop since sized by underlying notional)
+        sl_lim = max(cfg.option_sl_pct, 0.75) if is_short else cfg.option_sl_pct
+        if pnl_pct <= -sl_lim:
+            exits.append(ExitDecision(p.symbol, f"option_stop_loss_{pnl_pct:+.3f}"))
+            continue
+
+        # 2. Short-option strike proximity emergency stop (Slot O4 / O2 short leg)
+        if is_short and parsed.venue == "DERIBIT":
+            coin = parsed.underlying.split("-")[0]
+            csig = cryptos.get(coin)
+            if csig and csig.spot > 0.0:
+                if parsed.option_type == "call" and csig.spot >= parsed.strike * 0.982:
+                    exits.append(ExitDecision(p.symbol, f"short_call_strike_breach_{csig.spot:.1f}"))
+                    continue
+                if parsed.option_type == "put" and csig.spot <= parsed.strike * 1.018:
+                    exits.append(ExitDecision(p.symbol, f"short_put_strike_breach_{csig.spot:.1f}"))
+                    continue
+
+        # 3. Take-profit ceiling (skip premature close if short is deep OTM close to $0 expiry!)
+        tp_lim = max(cfg.option_tp_pct, 0.65) if is_short else cfg.option_tp_pct
+        if pnl_pct >= tp_lim:
+            exits.append(ExitDecision(p.symbol, f"take_profit_{pnl_pct:+.3f}"))
+            continue
+
+        # 4. Trailing profit lock once armed
+        if peak_pct >= cfg.trail_arm_pct and (peak_pct - pnl_pct) >= cfg.trail_giveback_pct:
+            exits.append(ExitDecision(p.symbol, f"trailing_stop_peak_{peak_pct:+.3f}_now_{pnl_pct:+.3f}"))
+            continue
+
+        # 5. Time stop (critical for O3 mean-reversion & preventing Theta bleed)
+        if held_min >= cfg.max_hold_minutes:
+            exits.append(ExitDecision(p.symbol, f"time_stop_{held_min:.0f}m"))
+            continue
+
+        # 6. Thesis invalidation after minimum hold time
+        if held_min >= cfg.min_hold_minutes and not is_short:
+            if parsed.venue == "ALPACA_OPRA":
+                esig = equities.get(parsed.underlying)
+                if esig:
+                    if parsed.option_type == "call" and esig.spot < esig.vwap and esig.change_15m_pct < -0.25 and pnl_pct < 0.02:
+                        exits.append(ExitDecision(p.symbol, "us_call_thesis_broken"))
+                        continue
+                    if parsed.option_type == "put" and esig.spot > esig.vwap and esig.change_15m_pct > 0.25 and pnl_pct < 0.02:
+                        exits.append(ExitDecision(p.symbol, "us_put_thesis_broken"))
+                        continue
+            elif parsed.venue == "DERIBIT":
+                coin = parsed.underlying.split("-")[0]
+                csig = cryptos.get(coin)
+                if csig:
+                    if parsed.option_type == "call" and csig.ema_fast < csig.ema_slow and csig.ret_1h < -0.005 and pnl_pct < 0.02:
+                        exits.append(ExitDecision(p.symbol, "crypto_call_thesis_broken"))
+                        continue
+                    if parsed.option_type == "put" and csig.ema_fast > csig.ema_slow and csig.ret_1h > 0.005 and pnl_pct < 0.02:
+                        exits.append(ExitDecision(p.symbol, "crypto_put_thesis_broken"))
+                        continue
+
+    return exits
+
+
+def generate_us_grid_anchor_proposal(
+    equities: dict[str, EquitySignalRow],
+    us_chains: dict[str, list[OptionQuote]],
+    account: AccountSnapshot,
+) -> TradeProposal | None:
+    """Tiny, tightest-spread SPY/QQQ trade ensuring NYSE 252-day scoring grid."""
+    for sym in ("SPY", "QQQ"):
+        row = equities.get(sym)
+        chain = us_chains.get(sym)
+        if not row or not chain:
+            continue
+        opt_type = "call" if (row.change_15m_pct >= 0.0 and row.spot >= row.vwap) else "put"
+        q = pick_best_us_contract(chain, opt_type, 0.45, 0.62, max_spread=0.020)
+        if q is None:
+            continue
+        # Buy exactly 1-2 contracts (~$800-$1,500) to anchor NYSE grid with minimal risk
+        one_contract_usd = q.ask * 100.0
+        target_usd = min(max(one_contract_usd * 1.05, 1000.0), account.equity * 0.025)
+        return TradeProposal(
+            symbol=q.contract.symbol,
+            side="buy",
+            notional_usd=target_usd,
+            unit_price=q.ask,
+            score=99.0,
+            rationale=f"nyse_grid_anchor_{sym}_{opt_type}",
+            is_us_anchor=True,
+        )
+    return None
+
+
+def _rank_us_trend_leaders(equities: dict[str, EquitySignalRow]) -> list[tuple[float, str, str, str]]:
+    """Return sorted (score, symbol, option_type, reason) for US intraday trend leaders."""
+    spy = equities.get("SPY")
+    spy_chg = spy.change_day_pct if spy else 0.0
+    out: list[tuple[float, str, str, str]] = []
+
+    for sym, r in equities.items():
+        if r.spot <= 0.0 or r.atr <= 0.0:
+            continue
+        rs = r.change_day_pct - spy_chg
+        vwap_z = r.vwap_dist_atr
+        # Bullish trend leader
+        if (
+            r.spot > r.vwap
+            and r.ema10_5m > r.ema20_5m
+            and r.change_5m_pct > 0.08
+            and r.change_15m_pct > 0.18
+            and r.change_day_pct > 0.45
+            and 52.0 <= r.rsi_5m <= 74.0
+            and 0.15 <= vwap_z <= 1.85
+        ):
+            score = (
+                r.change_15m_pct * 2.4
+                + r.change_5m_pct * 2.0
+                + max(0.0, rs) * 0.8
+                + min(1.5, r.vol_ratio) * 0.6
+                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL") else 0.0)
+            )
+            out.append((score, sym, "call", f"us_trend_up_15m={r.change_15m_pct:+.2f}%_rs={rs:+.2f}%"))
+        # Bearish trend leader
+        elif (
+            r.spot < r.vwap
+            and r.ema10_5m < r.ema20_5m
+            and r.change_5m_pct < -0.08
+            and r.change_15m_pct < -0.18
+            and r.change_day_pct < -0.45
+            and 26.0 <= r.rsi_5m <= 48.0
+            and -1.85 <= vwap_z <= -0.15
+        ):
+            score = (
+                abs(r.change_15m_pct) * 2.4
+                + abs(r.change_5m_pct) * 2.0
+                + max(0.0, -rs) * 0.8
+                + min(1.5, r.vol_ratio) * 0.6
+                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL") else 0.0)
+            )
+            out.append((score, sym, "put", f"us_trend_dn_15m={r.change_15m_pct:+.2f}%_rs={rs:+.2f}%"))
+
+    out.sort(key=lambda x: x[0], reverse=True)
+    return out
+
+
+def _rank_us_mean_reversion(equities: dict[str, EquitySignalRow]) -> list[tuple[float, str, str, str]]:
+    """Return counter-trend extreme VWAP extension + first 5m inflection candidates (Slot O3)."""
+    focus = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "META", "AMZN", "AMD", "AVGO")
+    out: list[tuple[float, str, str, str]] = []
+    for sym in focus:
+        r = equities.get(sym)
+        if not r or r.atr <= 0.0:
+            continue
+        vwap_z = r.vwap_dist_atr
+        # Overextended up + first 5m turn down -> Buy Put
+        if vwap_z >= 1.75 and r.rsi_5m >= 68.0 and r.change_5m_pct < -0.04 and r.change_day_pct > 1.0:
+            score = vwap_z * 1.8 + (r.rsi_5m - 65.0) * 0.12 + abs(r.change_5m_pct) * 3.0
+            out.append((score, sym, "put", f"mr_overbought_z={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
+        # Overextended down + first 5m turn up -> Buy Call
+        elif vwap_z <= -1.75 and r.rsi_5m <= 32.0 and r.change_5m_pct > 0.04 and r.change_day_pct < -1.0:
+            score = abs(vwap_z) * 1.8 + (35.0 - r.rsi_5m) * 0.12 + abs(r.change_5m_pct) * 3.0
+            out.append((score, sym, "call", f"mr_oversold_z={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
+    out.sort(key=lambda x: x[0], reverse=True)
+    return out
+
+
+def _rank_deribit_breakouts(
+    cryptos: dict[str, CryptoSignalRow],
+    books: list[OptionQuote],
+    cfg: SlotConfig,
+) -> list[TradeProposal]:
+    """Identify genuine vol-expansion breakouts on BTC/ETH using deep-ITM low-friction options."""
+    out: list[TradeProposal] = []
+    for coin, c in cryptos.items():
+        direction: str | None = None
+        strength = 0.0
+        # Require strong multi-timeframe trend + expansion (avoid chasing quiet chop!)
+        if (
+            c.ema_fast > c.ema_slow
+            and c.ret_15m > 0.0020
+            and c.ret_1h > 0.0070
+            and c.ret_4h > 0.0150
+            and c.breakout_z >= 1.40
+            and 54.0 <= c.rsi_15m <= 74.0
+        ):
+            direction = "call"
+            strength = c.ret_1h * 110.0 + c.ret_4h * 60.0 + c.breakout_z * 0.8 + min(2.0, c.vol_ratio) * 0.4
+        elif (
+            c.ema_fast < c.ema_slow
+            and c.ret_15m < -0.0020
+            and c.ret_1h < -0.0070
+            and c.ret_4h < -0.0150
+            and c.breakout_z <= -1.40
+            and 26.0 <= c.rsi_15m <= 46.0
+        ):
+            direction = "put"
+            strength = abs(c.ret_1h) * 110.0 + abs(c.ret_4h) * 60.0 + abs(c.breakout_z) * 0.8 + min(2.0, c.vol_ratio) * 0.4
+
+        if direction is None:
+            continue
+
+        # Prefer ITM Delta 0.58-0.78 on 29JAN27/8JAN27 (lowest spread & Theta burn)
+        q = pick_best_deribit_long(
+            books=books,
+            coin=coin,
+            option_type=direction,
+            delta_min=0.58,
+            delta_max=0.78,
+            max_spread=cfg.max_spread_entry,
+        )
+        if q is None:
+            continue
+
+        # Require genuine realized vol expansion relative to IV (do not overpay for dead IV)
+        rv_ref = max(0.30, c.rv_4h_ann)
+        iv_rv = q.iv / rv_ref
+        if iv_rv > 1.20:
+            continue
+        score = strength + max(0.0, 1.15 - iv_rv) * 2.5 - q.spread_ratio * 25.0
+        out.append(
+            TradeProposal(
+                symbol=q.contract.symbol,
+                side="buy",
+                notional_usd=0.0,
+                unit_price=q.ask,
+                score=score,
+                rationale=f"deribit_itm_{coin}_{direction}_1h={c.ret_1h*100:+.2f}%_4h={c.ret_4h*100:+.2f}%_ivrv={iv_rv:.2f}",
+            )
+        )
+    out.sort(key=lambda x: x.score, reverse=True)
+    return out
+
+
+def _build_notional_sized_short_theta_proposals(
+    cryptos: dict[str, CryptoSignalRow],
+    books: list[OptionQuote],
+    account: AccountSnapshot,
+    open_underlyings: set[str],
+    now: datetime,
+    max_spread: float,
+    und_notional_frac: float,
+) -> list[TradeProposal]:
+    """Generate short OTM Deribit European Theta legs strictly sized by UNDERLYING NOTIONAL."""
+    margin_used_frac = account.initial_requirement / max(1.0, account.equity)
+    if margin_used_frac >= MAX_SHORT_MARGIN_FRAC - 0.04:
+        return []
+    out: list[TradeProposal] = []
+    for coin, c in cryptos.items():
+        und = f"{coin}-USD"
+        if und in open_underlyings:
+            continue
+        rv_ref = max(0.28, c.rv_24h_ann)
+        # Align short leg safely away from active trend (sell Calls in bearish/flat, Puts in bullish/flat)
+        opt_candidates: list[str] = []
+        if c.ret_1h <= 0.0055 and c.ret_4h <= 0.010 and c.breakout_z <= 1.1:
+            opt_candidates.append("call")
+        if c.ret_1h >= -0.0055 and c.ret_4h >= -0.010 and c.breakout_z >= -1.1:
+            opt_candidates.append("put")
+        best_q: OptionQuote | None = None
+        for ot in opt_candidates:
+            q = pick_best_deribit_short_theta(books, coin, ot, rv_ref, now, max_spread)
+            if q is not None and (best_q is None or abs(q.theta_per_day) / q.bid > abs(best_q.theta_per_day) / best_q.bid):
+                best_q = q
+        if best_q is not None and best_q.underlying_price > 0.0:
+            # CRITICAL: size by UNDERLYING NOTIONAL (e.g. 60% eq -> ~0.20 delta = 12% eq delta!)
+            target_coins = (account.equity * und_notional_frac) / best_q.underlying_price
+            prem_notional = min(target_coins * best_q.bid, account.equity * 0.08)
+            if prem_notional >= 200.0:
+                out.append(
+                    TradeProposal(
+                        symbol=best_q.contract.symbol,
+                        side="sell",
+                        notional_usd=prem_notional,
+                        unit_price=best_q.bid,
+                        score=best_q.iv / rv_ref,
+                        rationale=(
+                            f"short_theta_{coin}_{best_q.contract.option_type}_iv={best_q.iv*100:.1f}%_"
+                            f"rv24={rv_ref*100:.1f}%_d={best_q.delta:+.2f}_undFrac={und_notional_frac:.2f}"
+                        ),
+                    )
+                )
+    out.sort(key=lambda x: x.score, reverse=True)
+    return out
+
+
+def generate_entries(
+    cfg: SlotConfig,
+    account: AccountSnapshot,
+    positions: list[PositionSnapshot],
+    equities: dict[str, EquitySignalRow],
+    us_chains: dict[str, list[OptionQuote]],
+    cryptos: dict[str, CryptoSignalRow],
+    deribit_books: list[OptionQuote],
+    us_option_fills: int,
+    now_utc: datetime | None = None,
+) -> list[TradeProposal]:
+    """Generate ranked entry proposals for the specified slot (O1-O5)."""
+    now = now_utc or datetime.now(timezone.utc)
+    open_count = sum(1 for p in positions if abs(p.qty) > 1e-12)
+    open_underlyings = {
+        parse_contract(p.symbol).underlying
+        for p in positions
+        if abs(p.qty) > 1e-12 and parse_contract(p.symbol) is not None
+    }
+    used_premium_frac = (account.long_market_value + account.short_market_value) / max(1.0, account.equity)
+    us_open = is_us_regular_session(now)
+    mins_open = minutes_since_us_open(now)
+    # Skip first 10 min NYSE opening chop and stop opening new US positions 30 min before close
+    us_entry_ok = us_open and (10 <= mins_open <= 360)
+
+    # Mandatory NYSE 252-day grid anchor for every slot that still has 0 US fills!
+    if us_entry_ok and us_option_fills == 0 and open_count < cfg.max_open_positions:
+        anchor = generate_us_grid_anchor_proposal(equities, us_chains, account)
+        if anchor is not None:
+            return [anchor]
+
+    if open_count >= cfg.max_open_positions or used_premium_frac >= cfg.max_total_premium_frac:
+        return []
+
+    slots_left = cfg.max_open_positions - open_count
+    rem_budget = max(0.0, account.equity * cfg.max_total_premium_frac - (account.long_market_value + account.short_market_value))
+    trade_notional = min(account.equity * cfg.per_trade_equity_frac, rem_budget)
+    if trade_notional < 800.0:
+        return []
+
+    proposals: list[TradeProposal] = []
+
+    if cfg.slot_id == "O1":
+        # Pure US Equity Leader Trend Momentum during NYSE regular session (low-IV 11-35% edge!)
+        if us_entry_ok:
+            for score, sym, opt_type, why in _rank_us_trend_leaders(equities):
+                if sym in open_underlyings:
+                    continue
+                chain = us_chains.get(sym)
+                if not chain:
+                    continue
+                q = pick_best_us_contract(chain, opt_type, 0.48, 0.68, cfg.max_spread_entry)
+                if q is None:
+                    continue
+                proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score, why))
+
+    elif cfg.slot_id == "O2":
+        # Regime-Adaptive Deribit 24/7: Long ITM on vol expansion, else light notional-sized Short Theta
+        for p in _rank_deribit_breakouts(cryptos, deribit_books, cfg):
+            parsed = parse_contract(p.symbol)
+            if parsed and parsed.underlying in open_underlyings:
+                continue
+            p.notional_usd = trade_notional
+            proposals.append(p)
+        if not proposals:
+            # High-IV / calm-RV regime -> conservative 45% underlying-notional Theta leg
+            proposals.extend(
+                _build_notional_sized_short_theta_proposals(
+                    cryptos, deribit_books, account, open_underlyings, now, cfg.max_spread_entry, und_notional_frac=0.45
+                )
+            )
+
+    elif cfg.slot_id == "O3":
+        # US Index & Mega-Cap Intraday Extreme Mean-Reversion Sniper
+        if us_entry_ok and mins_open >= 20:
+            for score, sym, opt_type, why in _rank_us_mean_reversion(equities):
+                if sym in open_underlyings:
+                    continue
+                chain = us_chains.get(sym)
+                if not chain:
+                    continue
+                q = pick_best_us_contract(chain, opt_type, 0.48, 0.62, cfg.max_spread_entry, prefer_shorter=True)
+                if q is None:
+                    continue
+                proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score, why))
+
+    elif cfg.slot_id == "O4":
+        # Dedicated Deribit High-IV OTM European Cash-Settled Theta Harvester (65% underlying-notional per leg)
+        proposals.extend(
+            _build_notional_sized_short_theta_proposals(
+                cryptos, deribit_books, account, open_underlyings, now, cfg.max_spread_entry, und_notional_frac=0.65
+            )
+        )
+
+    elif cfg.slot_id == "O5":
+        # Low-Frequency High-Conviction Championship Sniper: A+ US confluence or extreme crypto expansion
+        if us_entry_ok and mins_open >= 15:
+            spy = equities.get("SPY")
+            qqq = equities.get("QQQ")
+            if spy and qqq:
+                aligned_up = (
+                    spy.change_15m_pct > 0.15 and qqq.change_15m_pct > 0.18
+                    and spy.spot > spy.vwap and qqq.spot > qqq.vwap
+                )
+                aligned_dn = (
+                    spy.change_15m_pct < -0.15 and qqq.change_15m_pct < -0.18
+                    and spy.spot < spy.vwap and qqq.spot < qqq.vwap
+                )
+                if aligned_up or aligned_dn:
+                    want = "call" if aligned_up else "put"
+                    for score, sym, opt_type, why in _rank_us_trend_leaders(equities):
+                        if opt_type != want or sym not in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMZN"):
+                            continue
+                        chain = us_chains.get(sym)
+                        if not chain:
+                            continue
+                        q = pick_best_us_contract(chain, want, 0.54, 0.68, cfg.max_spread_entry)
+                        if q is None:
+                            continue
+                        proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score + 2.0, f"sniper_us_{why}"))
+                        break
+        elif not us_open:
+            btc = cryptos.get("BTC")
+            eth = cryptos.get("ETH")
+            if btc and eth:
+                sync_up = btc.ret_1h > 0.009 and eth.ret_1h > 0.009 and btc.ret_4h > 0.022 and eth.ret_4h > 0.022
+                sync_dn = btc.ret_1h < -0.009 and eth.ret_1h < -0.009 and btc.ret_4h < -0.022 and eth.ret_4h < -0.022
+                if sync_up or sync_dn:
+                    for p in _rank_deribit_breakouts(cryptos, deribit_books, cfg):
+                        if p.score >= 3.5:
+                            p.notional_usd = trade_notional
+                            p.rationale = f"sniper_{p.rationale}"
+                            proposals.append(p)
+                            break
+
+    proposals.sort(key=lambda x: x.score, reverse=True)
+    return proposals[:slots_left]
