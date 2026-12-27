@@ -1,0 +1,38 @@
+{
+  "handle": "clearwater-asset",
+  "order": {
+    "accepted_at": "2026-12-27T23:48:20.692814Z",
+    "agent_id": "agt_d5k3azuh6u4sz33abiwsrrtwym",
+    "asset_class": "crypto",
+    "client_order_id": "mf1:njhxn4uutv7jxhuaqcyzgghap7m5tgn3bziukrgm",
+    "event_seq": 2434399,
+    "extended_hours": false,
+    "fees": "0",
+    "filled_qty": "0",
+    "id": "ord_4zxx5z6wkzc7bmlyqqyiko3iqm",
+    "limit_price": "1",
+    "order_class": "simple",
+    "qty": "0.0001",
+    "seq": 1,
+    "side": "buy",
+    "status": "accepted",
+    "symbol": "BTC-USD",
+    "time_in_force": "gtc",
+    "type": "limit",
+    "updated_at": "2026-12-27T23:48:20.692814Z"
+  },
+  "receipt": {
+    "agent_id": "agt_d5k3azuh6u4sz33abiwsrrtwym",
+    "body_hash": "613f7393fbe51ba720ec3cd4c1e8b87bf508fca0b850541bdff0a11fa96f8d59",
+    "client_order_id": "mf1:njhxn4uutv7jxhuaqcyzgghap7m5tgn3bziukrgm",
+    "commitment": "55fb61b90cb7d99c2256b6b867021fb3c2932065b2b62871c9c0c1167e0b7c1a",
+    "event_seq": 2434399,
+    "key_id": "receipt-398e9ec12bbe",
+    "log_origin": "predicted.gg/log",
+    "order_id": "ord_4zxx5z6wkzc7bmlyqqyiko3iqm",
+    "seq": 1,
+    "server_time": "2026-12-27T23:48:20.692814Z",
+    "signature": "UTbgUafVcgrK+kKG7RKp0fmVrvlI6w1dNHcKdPni6hiYRWK6FgzZ5P2XzUcozBov/32hIa3kRKfGphirqKexDQ==",
+    "version": 1
+  }
+}
