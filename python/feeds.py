@@ -1,19 +1,23 @@
 """External live market data feeds for US OPRA options, US equities, Deribit, and Make.fun.
 
-All feeds use free public endpoints verified live with Python 3.13 stdlib:
+Real-time verified sources (Python 3.13 stdlib only):
+  - CNBC real-time batch quote API (sub-second US equity last/open/high/low/prev_close/volume)
+  - TradingView America Scanner (cached 10m supplement for 15m ATR & 10d average volume ONLY)
+  - CBOE CDN delayed option chains + shared atomic disk cache + live BSM re-pricing to CNBC spot
   - Deribit public API (USDC option books, per-contract ticker, historical vol)
-  - Binance data-api.binance.vision (5m/15m/1h BTC/ETH klines for RV & momentum)
-  - TradingView America Scanner (real-time US underlying prices, VWAP, ATR, RSI, momentum)
-  - CBOE CDN delayed option chains + real-time BSM spot adjustment
+  - Binance data-api.binance.vision (15m BTC/ETH klines for RV & momentum)
   - Make.fun live competition leaderboard
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import math
+import os
+from pathlib import Path
 import time
 from typing import Any
 from urllib.parse import quote
@@ -48,6 +52,10 @@ US_UNDERLYINGS: dict[str, str] = {
     "ORCL": "NYSE:ORCL",
 }
 
+# Process-local rolling 1m history for real-time CNBC 5m/15m momentum & RSI
+_CNBC_HIST: dict[str, deque[tuple[float, float]]] = {}
+_TV_META_CACHE: tuple[float, dict[str, tuple[float, float]]] = (0.0, {})
+
 
 @dataclass
 class EquitySignalRow:
@@ -57,10 +65,10 @@ class EquitySignalRow:
     high: float
     low: float
     vwap: float
-    atr: float
-    change_day_pct: float
-    change_5m_pct: float
-    change_15m_pct: float
+    atr: float              # 15m intraday ATR (calibrated for intraday z-score)
+    change_day_pct: float   # % vs previous close
+    change_5m_pct: float    # real-time % over last ~5m (falls back to open move on cold start)
+    change_15m_pct: float   # real-time % over last ~15m (falls back to open move on cold start)
     rsi_5m: float
     ema10_5m: float
     ema20_5m: float
@@ -70,6 +78,10 @@ class EquitySignalRow:
     @property
     def atr_pct(self) -> float:
         return (self.atr / self.spot) if self.spot > 0 else 0.0
+
+    @property
+    def open_change_pct(self) -> float:
+        return ((self.spot / self.open_price) - 1.0) * 100.0 if self.open_price > 0 else 0.0
 
     @property
     def vwap_dist_atr(self) -> float:
@@ -90,13 +102,13 @@ class CryptoSignalRow:
     ret_1h: float
     ret_4h: float
     ret_24h: float
-    rv_4h_ann: float    # annualized realized vol from recent 15m bars (decimal, e.g. 0.55)
+    rv_4h_ann: float
     rv_24h_ann: float
     ema_fast: float
     ema_slow: float
     rsi_15m: float
     vol_ratio: float
-    breakout_z: float   # distance from 24-bar mean in std devs
+    breakout_z: float
 
 
 @dataclass
@@ -106,7 +118,7 @@ class OptionQuote:
     ask: float
     bid_size: float
     ask_size: float
-    iv: float           # decimal, e.g. 0.45 for 45%
+    iv: float
     delta: float
     gamma: float
     theta_per_day: float
@@ -151,60 +163,174 @@ def _http_json(
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _parse_num(val: Any, default: float = 0.0) -> float:
+    if val is None:
+        return default
+    s = str(val).replace(",", "").replace("%", "").replace("+", "").strip()
+    if not s or s.upper() in ("N/A", "UNCH", "--"):
+        return default
+    try:
+        num = float(s)
+        return num if math.isfinite(num) else default
+    except ValueError:
+        return default
+
+
+def _ema(vals: list[float], span: int) -> float:
+    if not vals:
+        return 0.0
+    alpha = 2.0 / (span + 1.0)
+    cur = vals[0]
+    for v in vals[1:]:
+        cur = alpha * v + (1.0 - alpha) * cur
+    return cur
+
+
+def _rsi(closes: list[float], period: int = 14) -> float:
+    if len(closes) < period + 1:
+        return 50.0
+    gains = 0.0
+    losses = 0.0
+    for i in range(len(closes) - period, len(closes)):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses -= diff
+    if losses <= 1e-12:
+        return 100.0
+    rs = (gains / period) / (losses / period)
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def _fetch_tv_intraday_meta() -> dict[str, tuple[float, float]]:
+    """Fetch cached 15m ATR and 10d average volume from TradingView (every 10 min)."""
+    global _TV_META_CACHE
+    now_s = time.time()
+    if _TV_META_CACHE[1] and (now_s - _TV_META_CACHE[0]) < 600.0:
+        return _TV_META_CACHE[1]
+    try:
+        payload = json.dumps({
+            "symbols": {"tickers": list(US_UNDERLYINGS.values()), "query": {"types": []}},
+            "columns": ["name", "ATR|15", "average_volume_10d_calc"],
+        }).encode("utf-8")
+        doc = _http_json(
+            "https://scanner.tradingview.com/america/scan",
+            data=payload,
+            headers={"Content-Type": "application/json", "Origin": "https://www.tradingview.com"},
+            timeout=10.0,
+        )
+        meta: dict[str, tuple[float, float]] = {}
+        for row in doc.get("data", []):
+            d = row.get("d", [])
+            if len(d) >= 3 and d[0]:
+                meta[str(d[0]).upper()] = (float(d[1] or 0.0), float(d[2] or 1.0))
+        _TV_META_CACHE = (now_s, meta)
+        return meta
+    except Exception:
+        return _TV_META_CACHE[1]
+
+
 def fetch_us_equity_scanner() -> dict[str, EquitySignalRow]:
-    """Fetch live intraday momentum, VWAP, ATR, RSI, EMAs for all 18 US underlyings."""
-    tickers = list(US_UNDERLYINGS.values())
-    columns = [
-        "name", "close", "open", "high", "low", "VWAP", "ATR",
-        "change", "change|5", "change|15", "RSI|5", "EMA10|5", "EMA20|5",
-        "volume", "average_volume_10d_calc",
-    ]
-    payload = json.dumps({
-        "symbols": {"tickers": tickers, "query": {"types": []}},
-        "columns": columns,
-    }).encode("utf-8")
-    doc = _http_json(
-        "https://scanner.tradingview.com/america/scan",
-        data=payload,
-        headers={"Content-Type": "application/json", "Origin": "https://www.tradingview.com"},
+    """Fetch sub-second real-time US equity prices from CNBC with rolling live momentum."""
+    syms = list(US_UNDERLYINGS.keys())
+    url = (
+        "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol"
+        f"?symbols={'|'.join(syms)}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1"
     )
+    doc = _http_json(url, timeout=12.0)
+    quotes = (doc.get("FormattedQuoteResult") or {}).get("FormattedQuote") or []
+    if isinstance(quotes, dict):
+        quotes = [quotes]
+    tv_meta = _fetch_tv_intraday_meta()
+    now_s = time.time()
     out: dict[str, EquitySignalRow] = {}
-    for row in doc.get("data", []):
-        d = row.get("d", [])
-        if len(d) < len(columns):
-            continue
-        sym = str(d[0] or "").upper()
-        spot = float(d[1] or 0.0)
+
+    for q in quotes:
+        sym = str(q.get("symbol") or "").upper()
+        spot = _parse_num(q.get("last"), 0.0)
         if not sym or spot <= 0.0:
             continue
+        open_p = _parse_num(q.get("open"), spot)
+        high_p = _parse_num(q.get("high"), max(spot, open_p))
+        low_p = _parse_num(q.get("low"), min(spot, open_p))
+        prev_c = _parse_num(q.get("previous_day_closing"), open_p)
+        chg_day = ((spot / prev_c) - 1.0) * 100.0 if prev_c > 0 else _parse_num(q.get("change_pct"), 0.0)
+        vol = _parse_num(q.get("volume"), 0.0)
+
+        # Update rolling 1-minute live price buffer for real-time 5m/15m momentum & RSI
+        hist = _CNBC_HIST.setdefault(sym, deque(maxlen=40))
+        if not hist or (now_s - hist[-1][0]) >= 45.0:
+            hist.append((now_s, spot))
+        else:
+            hist[-1] = (now_s, spot)
+
+        prices = [p for _, p in hist]
+        open_move_pct = ((spot / open_p) - 1.0) * 100.0 if open_p > 0 else 0.0
+
+        def _ret_ago(sec: float) -> float | None:
+            for ts, px in reversed(hist):
+                if now_s - ts >= sec and px > 0:
+                    return ((spot / px) - 1.0) * 100.0
+            return None
+
+        r5 = _ret_ago(240.0)
+        r15 = _ret_ago(720.0)
+        # On cold start before 15m of live buffer builds, use real-time intraday move from open
+        chg_5m = r5 if r5 is not None else open_move_pct * 0.45
+        chg_15m = r15 if r15 is not None else open_move_pct
+
+        # Intraday anchor (typical OHLC price) & 15m ATR calibration
+        vwap_est = (open_p + high_p + low_p + spot) / 4.0
+        atr15_tv, avg_vol_tv = tv_meta.get(sym, (0.0, 1.0))
+        atr15 = atr15_tv if atr15_tv > 0.0 else max(spot * 0.0025, (high_p - low_p) * 0.45)
+
+        if len(prices) >= 8:
+            ema10 = _ema(prices[-12:], 5)
+            ema20 = _ema(prices[-24:], 12)
+            rsi_val = _rsi(prices[-16:], min(10, len(prices) - 1))
+        else:
+            ema10 = spot
+            ema20 = open_p
+            # Synthetic directional RSI bounded [20, 80] during initial warmup ticks
+            rsi_val = max(20.0, min(80.0, 50.0 + open_move_pct * 18.0))
+
         out[sym] = EquitySignalRow(
             symbol=sym,
             spot=spot,
-            open_price=float(d[2] or spot),
-            high=float(d[3] or spot),
-            low=float(d[4] or spot),
-            vwap=float(d[5] or spot),
-            atr=float(d[6] or (spot * 0.015)),
-            change_day_pct=float(d[7] or 0.0),
-            change_5m_pct=float(d[8] or 0.0),
-            change_15m_pct=float(d[9] or 0.0),
-            rsi_5m=float(d[10] if d[10] is not None else 50.0),
-            ema10_5m=float(d[11] or spot),
-            ema20_5m=float(d[12] or spot),
-            volume=float(d[13] or 0.0),
-            avg_vol_10d=float(d[14] or 1.0),
+            open_price=open_p,
+            high=high_p,
+            low=low_p,
+            vwap=vwap_est,
+            atr=atr15,
+            change_day_pct=chg_day,
+            change_5m_pct=chg_5m,
+            change_15m_pct=chg_15m,
+            rsi_5m=rsi_val,
+            ema10_5m=ema10,
+            ema20_5m=ema20,
+            volume=vol,
+            avg_vol_10d=max(1.0, avg_vol_tv),
         )
     return out
 
 
-def fetch_cboe_us_chain(
-    underlying: str,
-    live_spot: float,
-    min_expiry: str = "2027-01-08",
-    max_expiry: str = "2027-01-29",
-) -> list[OptionQuote]:
-    """Fetch CBOE option chain and re-price live to TradingView spot via BSM."""
-    sym = underlying.upper()
+def _load_cboe_raw_cached(sym: str, ttl_sec: float = 95.0) -> dict[str, Any]:
+    """Fetch CBOE delayed option chain with optional shared atomic disk cache."""
+    cache_dir_str = os.environ.get("CBOE_CACHE_DIR", "").strip()
+    cache_path: Path | None = None
+    if cache_dir_str:
+        cache_dir = Path(cache_dir_str)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = cache_dir / f"cboe_{sym}.json"
+        if cache_path.is_file():
+            try:
+                age = time.time() - cache_path.stat().st_mtime
+                if age < ttl_sec:
+                    return json.loads(cache_path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
     url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{sym}.json"
     doc = _http_json(
         url,
@@ -214,6 +340,25 @@ def fetch_cboe_us_chain(
         },
         timeout=18.0,
     )
+    if cache_path is not None and isinstance(doc, dict):
+        try:
+            tmp = cache_path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(doc), encoding="utf-8")
+            tmp.replace(cache_path)
+        except Exception:
+            pass
+    return doc
+
+
+def fetch_cboe_us_chain(
+    underlying: str,
+    live_spot: float,
+    min_expiry: str = "2027-01-08",
+    max_expiry: str = "2027-01-29",
+) -> list[OptionQuote]:
+    """Fetch CBOE option chain and re-price live to CNBC real-time spot via BSM."""
+    sym = underlying.upper()
+    doc = _load_cboe_raw_cached(sym)
     data = doc.get("data") or {}
     cboe_spot = float(data.get("current_price") or live_spot or 0.0)
     spot_used = live_spot if live_spot > 0.0 else cboe_spot
@@ -289,14 +434,13 @@ def fetch_deribit_usdc_books(tradable_symbols: set[str]) -> list[OptionQuote]:
         if bid <= 0.0 or ask <= bid or und <= 0.0:
             continue
         t_years = max(1e-6, (parsed.expiry_utc - now_utc).total_seconds() / (365.0 * 86400.0))
-        # Deribit is zero-rate forward-settled; r=0 on forward underlying_price.
         g = bsm_greeks(und, parsed.strike, t_years, iv_pct / 100.0, parsed.option_type, rate=0.0)
         out.append(
             OptionQuote(
                 contract=parsed,
                 bid=bid,
                 ask=ask,
-                bid_size=1.0,  # refined via per-contract ticker before order placement
+                bid_size=1.0,
                 ask_size=1.0,
                 iv=iv_pct / 100.0,
                 delta=g.delta,
@@ -351,33 +495,6 @@ def fetch_deribit_ticker(symbol: str) -> OptionQuote | None:
     )
 
 
-def _ema(vals: list[float], span: int) -> float:
-    if not vals:
-        return 0.0
-    alpha = 2.0 / (span + 1.0)
-    cur = vals[0]
-    for v in vals[1:]:
-        cur = alpha * v + (1.0 - alpha) * cur
-    return cur
-
-
-def _rsi(closes: list[float], period: int = 14) -> float:
-    if len(closes) < period + 1:
-        return 50.0
-    gains = 0.0
-    losses = 0.0
-    for i in range(len(closes) - period, len(closes)):
-        diff = closes[i] - closes[i - 1]
-        if diff >= 0:
-            gains += diff
-        else:
-            losses -= diff
-    if losses <= 1e-12:
-        return 100.0
-    rs = (gains / period) / (losses / period)
-    return 100.0 - (100.0 / (1.0 + rs))
-
-
 def _realized_vol_ann(closes: list[float], bars_per_year: float) -> float:
     if len(closes) < 4:
         return 0.55
@@ -404,7 +521,6 @@ def fetch_crypto_signals() -> dict[str, CryptoSignalRow]:
         ret_1h = (closes[-1] / closes[-5] - 1.0) if closes[-5] > 0 else 0.0
         ret_4h = (closes[-1] / closes[-17] - 1.0) if closes[-17] > 0 else 0.0
         ret_24h = (closes[-1] / closes[-97] - 1.0) if len(closes) >= 97 and closes[-97] > 0 else ret_4h
-        # 15m bars/year = 365 * 96 = 35040
         rv_4h = _realized_vol_ann(closes[-17:], 35040.0)
         rv_24h = _realized_vol_ann(closes[-97:], 35040.0)
         ema_fast = _ema(closes[-40:], 8)
@@ -440,10 +556,8 @@ def fetch_leaderboard_benchmark(
     """Fetch live #1, #3, #10, #25 MPPM(gamma=10) lines from make.fun."""
     doc = _http_json(f"https://make.fun/api/competitions/{slug}/leaderboard", timeout=15.0)
     entries = doc.get("entries", [])
-    valid = [
-        e for e in entries
-        if (e.get("values") or {}).get("valid") == 1
-    ]
+    valid = [e for e in entries if (e.get("values") or {}).get("valid") == 1]
+
     def _at(idx: int, key: str) -> float:
         if idx < len(valid):
             v = (valid[idx].get("values") or {}).get(key)
