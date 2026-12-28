@@ -422,7 +422,7 @@ def generate_us_grid_anchor_proposal(
 
 
 def _rank_us_trend_leaders(equities: dict[str, EquitySignalRow]) -> list[tuple[float, str, str, str]]:
-    """Return sorted (score, symbol, option_type, reason) for US intraday trend leaders."""
+    """Return sorted (score, symbol, option_type, reason) for real-time US trend leaders."""
     spy = equities.get("SPY")
     spy_chg = spy.change_day_pct if spy else 0.0
     out: list[tuple[float, str, str, str]] = []
@@ -432,50 +432,51 @@ def _rank_us_trend_leaders(equities: dict[str, EquitySignalRow]) -> list[tuple[f
             continue
         rs = r.change_day_pct - spy_chg
         vwap_z = r.vwap_dist_atr
-        # Bullish trend leader
+        open_chg = r.open_change_pct
+        # Bullish trend leader: above intraday anchor, positive real-time momentum & day strength
         if (
             r.spot > r.vwap
-            and r.ema10_5m > r.ema20_5m
-            and r.change_5m_pct > 0.08
-            and r.change_15m_pct > 0.18
+            and r.ema10_5m >= r.ema20_5m
+            and open_chg > 0.12
+            and r.change_15m_pct > 0.14
             and r.change_day_pct > 0.45
-            and 52.0 <= r.rsi_5m <= 74.0
-            and 0.15 <= vwap_z <= 1.85
+            and 50.0 <= r.rsi_5m <= 78.0
+            and 0.20 <= vwap_z <= 2.60
         ):
             score = (
-                r.change_15m_pct * 2.4
-                + r.change_5m_pct * 2.0
-                + max(0.0, rs) * 0.8
-                + min(1.5, r.vol_ratio) * 0.6
-                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL") else 0.0)
+                r.change_15m_pct * 2.2
+                + open_chg * 1.8
+                + max(0.0, rs) * 0.9
+                + min(1.5, r.vol_ratio) * 0.5
+                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMD", "GOOGL") else 0.0)
             )
-            out.append((score, sym, "call", f"us_trend_up_15m={r.change_15m_pct:+.2f}%_rs={rs:+.2f}%"))
-        # Bearish trend leader
+            out.append((score, sym, "call", f"us_trend_up_day={r.change_day_pct:+.2f}%_open={open_chg:+.2f}%_z15={vwap_z:+.2f}"))
+        # Bearish trend leader: below intraday anchor, negative real-time momentum & day weakness
         elif (
             r.spot < r.vwap
-            and r.ema10_5m < r.ema20_5m
-            and r.change_5m_pct < -0.08
-            and r.change_15m_pct < -0.18
+            and r.ema10_5m <= r.ema20_5m
+            and open_chg < -0.12
+            and r.change_15m_pct < -0.14
             and r.change_day_pct < -0.45
-            and 26.0 <= r.rsi_5m <= 48.0
-            and -1.85 <= vwap_z <= -0.15
+            and 22.0 <= r.rsi_5m <= 50.0
+            and -2.60 <= vwap_z <= -0.20
         ):
             score = (
-                abs(r.change_15m_pct) * 2.4
-                + abs(r.change_5m_pct) * 2.0
-                + max(0.0, -rs) * 0.8
-                + min(1.5, r.vol_ratio) * 0.6
-                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL") else 0.0)
+                abs(r.change_15m_pct) * 2.2
+                + abs(open_chg) * 1.8
+                + max(0.0, -rs) * 0.9
+                + min(1.5, r.vol_ratio) * 0.5
+                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMD", "GOOGL") else 0.0)
             )
-            out.append((score, sym, "put", f"us_trend_dn_15m={r.change_15m_pct:+.2f}%_rs={rs:+.2f}%"))
+            out.append((score, sym, "put", f"us_trend_dn_day={r.change_day_pct:+.2f}%_open={open_chg:+.2f}%_z15={vwap_z:+.2f}"))
 
     out.sort(key=lambda x: x[0], reverse=True)
     return out
 
 
 def _rank_us_mean_reversion(equities: dict[str, EquitySignalRow]) -> list[tuple[float, str, str, str]]:
-    """Return counter-trend extreme VWAP extension + first 5m inflection candidates (Slot O3)."""
-    focus = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "META", "AMZN", "AMD", "AVGO")
+    """Return counter-trend extreme intraday extension + 5m inflection candidates (Slot O3)."""
+    focus = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "META", "AMZN", "AMD", "AVGO", "GOOGL", "MSFT")
     out: list[tuple[float, str, str, str]] = []
     for sym in focus:
         r = equities.get(sym)
@@ -483,13 +484,13 @@ def _rank_us_mean_reversion(equities: dict[str, EquitySignalRow]) -> list[tuple[
             continue
         vwap_z = r.vwap_dist_atr
         # Overextended up + first 5m turn down -> Buy Put
-        if vwap_z >= 1.75 and r.rsi_5m >= 68.0 and r.change_5m_pct < -0.04 and r.change_day_pct > 1.0:
-            score = vwap_z * 1.8 + (r.rsi_5m - 65.0) * 0.12 + abs(r.change_5m_pct) * 3.0
-            out.append((score, sym, "put", f"mr_overbought_z={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
+        if vwap_z >= 1.60 and r.rsi_5m >= 68.0 and r.change_5m_pct < -0.05 and r.change_day_pct > 1.2:
+            score = vwap_z * 1.6 + (r.rsi_5m - 65.0) * 0.12 + abs(r.change_5m_pct) * 3.0
+            out.append((score, sym, "put", f"mr_overbought_z15={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
         # Overextended down + first 5m turn up -> Buy Call
-        elif vwap_z <= -1.75 and r.rsi_5m <= 32.0 and r.change_5m_pct > 0.04 and r.change_day_pct < -1.0:
-            score = abs(vwap_z) * 1.8 + (35.0 - r.rsi_5m) * 0.12 + abs(r.change_5m_pct) * 3.0
-            out.append((score, sym, "call", f"mr_oversold_z={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
+        elif vwap_z <= -1.60 and r.rsi_5m <= 32.0 and r.change_5m_pct > 0.05 and r.change_day_pct < -1.2:
+            score = abs(vwap_z) * 1.6 + (35.0 - r.rsi_5m) * 0.12 + abs(r.change_5m_pct) * 3.0
+            out.append((score, sym, "call", f"mr_oversold_z15={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
     out.sort(key=lambda x: x[0], reverse=True)
     return out
 
@@ -635,11 +636,15 @@ def generate_entries(
     used_premium_frac = (account.long_market_value + account.short_market_value) / max(1.0, account.equity)
     us_open = is_us_regular_session(now)
     mins_open = minutes_since_us_open(now)
-    # Skip first 10 min NYSE opening chop and stop opening new US positions 30 min before close
-    us_entry_ok = us_open and (10 <= mins_open <= 360)
+    # Skip first 16 min (CBOE delayed OPRA chain lights up at 14:45Z!) and stop opening 30m before close
+    us_entry_ok = us_open and (16 <= mins_open <= 360)
 
-    # Mandatory NYSE 252-day grid anchor for every slot that still has 0 US fills!
-    if us_entry_ok and us_option_fills == 0 and open_count < cfg.max_open_positions:
+    # Mandatory NYSE 252-day grid anchor for EVERY slot that still has 0 US fills (even when Deribit legs open!)
+    has_open_us = any(
+        parse_contract(p.symbol) and parse_contract(p.symbol).venue == "ALPACA_OPRA"
+        for p in positions if abs(p.qty) > 1e-12
+    )
+    if us_entry_ok and us_option_fills == 0 and not has_open_us:
         anchor = generate_us_grid_anchor_proposal(equities, us_chains, account)
         if anchor is not None:
             return [anchor]
