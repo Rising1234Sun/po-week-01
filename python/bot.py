@@ -335,19 +335,24 @@ class SlotRunner:
             acct = self.client.get_account()
             positions = self.client.get_positions()
 
-        # 9. Fetch option chains needed for entries
+        # 9. Fetch ONLY the CBOE option chains actually needed (shared disk cache prevents 503 storms)
         us_chains: dict[str, list[OptionQuote]] = {}
         if is_us_regular_session(now_utc) and equities:
-            # Fetch SPY & QQQ always + top moving liquid leaders to minimize calls
-            priority = ["SPY", "QQQ"]
-            movers = sorted(
-                equities.values(),
-                key=lambda r: abs(r.change_15m_pct) + abs(r.vwap_dist_atr) * 0.5,
-                reverse=True,
-            )
-            for m in movers[:6]:
-                if m.symbol not in priority:
-                    priority.append(m.symbol)
+            priority: list[str] = []
+            if int(self.audit_cache.get("us_option_fills", 0)) == 0:
+                priority.extend(["SPY", "QQQ"])
+            if self.cfg.slot_id in ("O1", "O3", "O5"):
+                for base_sym in ("SPY", "QQQ"):
+                    if base_sym not in priority:
+                        priority.append(base_sym)
+                movers = sorted(
+                    equities.values(),
+                    key=lambda r: abs(r.change_day_pct) + abs(r.change_15m_pct) * 2.0,
+                    reverse=True,
+                )
+                for m in movers[:5]:
+                    if m.symbol not in priority:
+                        priority.append(m.symbol)
             for sym in priority:
                 if sym in equities:
                     us_chains[sym] = self._get_us_chain_cached(sym, equities[sym].spot)
