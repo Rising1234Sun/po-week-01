@@ -51,18 +51,18 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O1": SlotConfig(
         slot_id="O1",
         desk_name="Alderbrook Capital",
-        daily_loss_limit=0.015,
-        daily_profit_lock=0.036,
+        daily_loss_limit=0.016,
+        daily_profit_lock=0.055,
         max_open_positions=2,
-        per_trade_equity_frac=0.095,
-        max_total_premium_frac=0.20,
+        per_trade_equity_frac=0.11,
+        max_total_premium_frac=0.22,
         allow_short_deribit=False,
-        option_sl_pct=0.16,
-        option_tp_pct=0.45,
-        trail_arm_pct=0.16,
-        trail_giveback_pct=0.08,
+        option_sl_pct=0.14,
+        option_tp_pct=0.65,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.09,
         max_hold_minutes=340,
-        min_hold_minutes=15,
+        min_hold_minutes=18,
         max_spread_entry=0.035,
     ),
     "O2": SlotConfig(
@@ -119,19 +119,19 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O5": SlotConfig(
         slot_id="O5",
         desk_name="Clearwater Asset",
-        daily_loss_limit=0.017,
-        daily_profit_lock=0.048,
-        max_open_positions=1,
-        per_trade_equity_frac=0.16,
-        max_total_premium_frac=0.18,
+        daily_loss_limit=0.020,
+        daily_profit_lock=0.095,
+        max_open_positions=2,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.37,
         allow_short_deribit=False,
-        option_sl_pct=0.105,   # -10.5% on 16% premium = -1.68% equity max risk
-        option_tp_pct=0.40,
-        trail_arm_pct=0.15,
-        trail_giveback_pct=0.065,
-        max_hold_minutes=320,
+        option_sl_pct=0.095,   # Tight option SL protects daily DD while allowing runner upside
+        option_tp_pct=0.90,
+        trail_arm_pct=0.22,
+        trail_giveback_pct=0.09,
+        max_hold_minutes=330,
         min_hold_minutes=20,
-        max_spread_entry=0.028,
+        max_spread_entry=0.030,
     ),
 }
 
@@ -422,53 +422,61 @@ def generate_us_grid_anchor_proposal(
 
 
 def _rank_us_trend_leaders(equities: dict[str, EquitySignalRow]) -> list[tuple[float, str, str, str]]:
-    """Return sorted (score, symbol, option_type, reason) for real-time US trend leaders."""
+    """Return sorted (score, symbol, option_type, reason) based on true intraday from-open trend.
+
+    Uses intraday open_change_pct + intraday range position + VWAP z15 rather than
+    demanding prev_day close sign, so gap-down V-reversals (e.g. NVDA/MU/INTC +2-3.5%
+    off open) are captured cleanly instead of blocked by overnight gaps.
+    """
     spy = equities.get("SPY")
-    spy_chg = spy.change_day_pct if spy else 0.0
+    spy_open_chg = spy.open_change_pct if spy else 0.0
     out: list[tuple[float, str, str, str]] = []
 
     for sym, r in equities.items():
         if r.spot <= 0.0 or r.atr <= 0.0:
             continue
-        rs = r.change_day_pct - spy_chg
-        vwap_z = r.vwap_dist_atr
         open_chg = r.open_change_pct
-        # Bullish trend leader: above intraday anchor, positive real-time momentum & day strength
+        rs_open = open_chg - spy_open_chg
+        vwap_z = r.vwap_dist_atr
+        rng = max(1e-6, r.high - r.low)
+        rng_pos = (r.spot - r.low) / rng  # 1.0 = at intraday high, 0.0 = at intraday low
+
+        # Bullish intraday trend leader: strong push from open, near HOD, above VWAP
         if (
             r.spot > r.vwap
             and r.ema10_5m >= r.ema20_5m
-            and open_chg > 0.12
-            and r.change_15m_pct > 0.14
-            and r.change_day_pct > 0.45
-            and 50.0 <= r.rsi_5m <= 78.0
-            and 0.20 <= vwap_z <= 2.60
+            and open_chg >= 0.45
+            and r.change_15m_pct >= 0.12
+            and rng_pos >= 0.72
+            and 52.0 <= r.rsi_5m <= 82.0
+            and 0.35 <= vwap_z <= 3.60
         ):
             score = (
-                r.change_15m_pct * 2.2
-                + open_chg * 1.8
-                + max(0.0, rs) * 0.9
-                + min(1.5, r.vol_ratio) * 0.5
-                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMD", "GOOGL") else 0.0)
+                open_chg * 2.4
+                + r.change_15m_pct * 2.0
+                + max(0.0, rs_open) * 1.1
+                + (rng_pos - 0.5) * 2.0
+                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMD", "AVGO", "MU", "INTC") else 0.0)
             )
-            out.append((score, sym, "call", f"us_trend_up_day={r.change_day_pct:+.2f}%_open={open_chg:+.2f}%_z15={vwap_z:+.2f}"))
-        # Bearish trend leader: below intraday anchor, negative real-time momentum & day weakness
+            out.append((score, sym, "call", f"us_intraday_up_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vwap_z:+.2f}"))
+        # Bearish intraday trend leader: strong selloff from open, near LOD, below VWAP
         elif (
             r.spot < r.vwap
             and r.ema10_5m <= r.ema20_5m
-            and open_chg < -0.12
-            and r.change_15m_pct < -0.14
-            and r.change_day_pct < -0.45
-            and 22.0 <= r.rsi_5m <= 50.0
-            and -2.60 <= vwap_z <= -0.20
+            and open_chg <= -0.45
+            and r.change_15m_pct <= -0.12
+            and rng_pos <= 0.28
+            and 18.0 <= r.rsi_5m <= 48.0
+            and -3.60 <= vwap_z <= -0.35
         ):
             score = (
-                abs(r.change_15m_pct) * 2.2
-                + abs(open_chg) * 1.8
-                + max(0.0, -rs) * 0.9
-                + min(1.5, r.vol_ratio) * 0.5
-                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMD", "GOOGL") else 0.0)
+                abs(open_chg) * 2.4
+                + abs(r.change_15m_pct) * 2.0
+                + max(0.0, -rs_open) * 1.1
+                + (0.5 - rng_pos) * 2.0
+                + (0.5 if sym in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMD", "AVGO", "MU", "INTC") else 0.0)
             )
-            out.append((score, sym, "put", f"us_trend_dn_day={r.change_day_pct:+.2f}%_open={open_chg:+.2f}%_z15={vwap_z:+.2f}"))
+            out.append((score, sym, "put", f"us_intraday_dn_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vwap_z:+.2f}"))
 
     out.sort(key=lambda x: x[0], reverse=True)
     return out
@@ -476,21 +484,22 @@ def _rank_us_trend_leaders(equities: dict[str, EquitySignalRow]) -> list[tuple[f
 
 def _rank_us_mean_reversion(equities: dict[str, EquitySignalRow]) -> list[tuple[float, str, str, str]]:
     """Return counter-trend extreme intraday extension + 5m inflection candidates (Slot O3)."""
-    focus = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "META", "AMZN", "AMD", "AVGO", "GOOGL", "MSFT")
+    focus = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "META", "AMZN", "AMD", "AVGO", "GOOGL", "MSFT", "MU", "INTC")
     out: list[tuple[float, str, str, str]] = []
     for sym in focus:
         r = equities.get(sym)
         if not r or r.atr <= 0.0:
             continue
         vwap_z = r.vwap_dist_atr
-        # Overextended up + first 5m turn down -> Buy Put
-        if vwap_z >= 1.60 and r.rsi_5m >= 68.0 and r.change_5m_pct < -0.05 and r.change_day_pct > 1.2:
-            score = vwap_z * 1.6 + (r.rsi_5m - 65.0) * 0.12 + abs(r.change_5m_pct) * 3.0
-            out.append((score, sym, "put", f"mr_overbought_z15={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
-        # Overextended down + first 5m turn up -> Buy Call
-        elif vwap_z <= -1.60 and r.rsi_5m <= 32.0 and r.change_5m_pct > 0.05 and r.change_day_pct < -1.2:
-            score = abs(vwap_z) * 1.6 + (35.0 - r.rsi_5m) * 0.12 + abs(r.change_5m_pct) * 3.0
-            out.append((score, sym, "call", f"mr_oversold_z15={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
+        open_chg = r.open_change_pct
+        # Overextended up from open + first 5m turn down -> Buy Put
+        if vwap_z >= 1.95 and r.rsi_5m >= 70.0 and r.change_5m_pct < -0.08 and open_chg >= 1.50:
+            score = vwap_z * 1.5 + (r.rsi_5m - 65.0) * 0.12 + abs(r.change_5m_pct) * 3.0
+            out.append((score, sym, "put", f"mr_overbought_open={open_chg:+.2f}%_z15={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
+        # Overextended down from open + first 5m turn up -> Buy Call
+        elif vwap_z <= -1.95 and r.rsi_5m <= 30.0 and r.change_5m_pct > 0.08 and open_chg <= -1.50:
+            score = abs(vwap_z) * 1.5 + (35.0 - r.rsi_5m) * 0.12 + abs(r.change_5m_pct) * 3.0
+            out.append((score, sym, "call", f"mr_oversold_open={open_chg:+.2f}%_z15={vwap_z:.2f}_rsi={r.rsi_5m:.1f}"))
     out.sort(key=lambda x: x[0], reverse=True)
     return out
 
@@ -661,8 +670,8 @@ def generate_entries(
     proposals: list[TradeProposal] = []
 
     if cfg.slot_id == "O1":
-        # Pure US Equity Leader Trend Momentum during NYSE regular session (low-IV 11-35% edge!)
-        if us_entry_ok:
+        # Pure US Equity Leader Intraday Trend Momentum (wait 25m for opening headfake to clear)
+        if us_entry_ok and mins_open >= 25:
             for score, sym, opt_type, why in _rank_us_trend_leaders(equities):
                 if sym in open_underlyings:
                     continue
@@ -713,32 +722,35 @@ def generate_entries(
         )
 
     elif cfg.slot_id == "O5":
-        # Low-Frequency High-Conviction Championship Sniper: A+ US confluence or extreme crypto expansion
-        if us_entry_ok and mins_open >= 15:
+        # High-Conviction Championship Intraday Sniper: A+ SPY+QQQ intraday from-open confluence
+        if us_entry_ok and mins_open >= 25:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
             if spy and qqq:
                 aligned_up = (
-                    spy.change_15m_pct > 0.15 and qqq.change_15m_pct > 0.18
+                    spy.open_change_pct >= 0.15 and qqq.open_change_pct >= 0.18
                     and spy.spot > spy.vwap and qqq.spot > qqq.vwap
                 )
                 aligned_dn = (
-                    spy.change_15m_pct < -0.15 and qqq.change_15m_pct < -0.18
+                    spy.open_change_pct <= -0.15 and qqq.open_change_pct <= -0.18
                     and spy.spot < spy.vwap and qqq.spot < qqq.vwap
                 )
                 if aligned_up or aligned_dn:
                     want = "call" if aligned_up else "put"
                     for score, sym, opt_type, why in _rank_us_trend_leaders(equities):
-                        if opt_type != want or sym not in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMZN"):
+                        if opt_type != want or sym in open_underlyings:
+                            continue
+                        if sym not in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMZN", "AMD", "AVGO", "MU", "INTC"):
                             continue
                         chain = us_chains.get(sym)
                         if not chain:
                             continue
-                        q = pick_best_us_contract(chain, want, 0.54, 0.68, cfg.max_spread_entry)
+                        q = pick_best_us_contract(chain, want, 0.50, 0.66, cfg.max_spread_entry)
                         if q is None:
                             continue
                         proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score + 2.0, f"sniper_us_{why}"))
-                        break
+                        if len(proposals) >= slots_left:
+                            break
         elif not us_open:
             btc = cryptos.get("BTC")
             eth = cryptos.get("ETH")
