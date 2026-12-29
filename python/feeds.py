@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import fcntl
+import gzip
 import json
 import math
 import os
@@ -154,13 +156,31 @@ def _http_json(
     data: bytes | None = None,
     headers: dict[str, str] | None = None,
     timeout: float = 15.0,
+    max_total_sec: float = 20.0,
 ) -> Any:
-    hdrs = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
+    hdrs = {
+        "User-Agent": BROWSER_UA,
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+    }
     if headers:
         hdrs.update(headers)
     req = Request(url, data=data, headers=hdrs, method="POST" if data is not None else "GET")
+    deadline = time.monotonic() + max(timeout, max_total_sec)
+    chunks: list[bytes] = []
     with urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        enc = str(resp.headers.get("Content-Encoding") or "").lower()
+        while True:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Total read deadline ({max_total_sec:.0f}s) exceeded for {url}")
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    raw = b"".join(chunks)
+    if "gzip" in enc or raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    return json.loads(raw.decode("utf-8"))
 
 
 def _parse_num(val: Any, default: float = 0.0) -> float:
@@ -315,39 +335,72 @@ def fetch_us_equity_scanner() -> dict[str, EquitySignalRow]:
     return out
 
 
-def _load_cboe_raw_cached(sym: str, ttl_sec: float = 95.0) -> dict[str, Any]:
-    """Fetch CBOE delayed option chain with optional shared atomic disk cache."""
+def _load_cboe_raw_cached(sym: str, ttl_sec: float = 480.0, max_stale_sec: float = 2700.0) -> dict[str, Any]:
+    """Fetch CBOE delayed option chain with gzip, shared disk cache, single-flight lock, and stale fallback."""
     cache_dir_str = os.environ.get("CBOE_CACHE_DIR", "").strip()
     cache_path: Path | None = None
+    cached_age = 1e9
     if cache_dir_str:
         cache_dir = Path(cache_dir_str)
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_path = cache_dir / f"cboe_{sym}.json"
         if cache_path.is_file():
             try:
-                age = time.time() - cache_path.stat().st_mtime
-                if age < ttl_sec:
+                cached_age = time.time() - cache_path.stat().st_mtime
+                if cached_age < ttl_sec:
                     return json.loads(cache_path.read_text(encoding="utf-8"))
             except Exception:
                 pass
 
-    url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{sym}.json"
-    doc = _http_json(
-        url,
-        headers={
-            "Referer": f"https://www.cboe.com/delayed_quotes/{sym.lower()}/quote_table",
-            "Origin": "https://www.cboe.com",
-        },
-        timeout=18.0,
-    )
-    if cache_path is not None and isinstance(doc, dict):
+    # Single-flight non-blocking lock per symbol: avoid 6 workers simultaneously hammering proxy
+    lock_fh = None
+    if cache_path is not None:
         try:
-            tmp = cache_path.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(doc), encoding="utf-8")
-            tmp.replace(cache_path)
+            lock_fh = cache_path.with_suffix(".lock").open("w", encoding="utf-8")
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if lock_fh is not None:
+                lock_fh.close()
+                lock_fh = None
+            if cache_path.is_file() and cached_age < max_stale_sec:
+                return json.loads(cache_path.read_text(encoding="utf-8"))
+            raise TimeoutError(f"cboe_{sym} download busy in sibling worker")
         except Exception:
-            pass
-    return doc
+            if lock_fh is not None:
+                lock_fh.close()
+                lock_fh = None
+
+    url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{sym}.json"
+    try:
+        doc = _http_json(
+            url,
+            headers={
+                "Referer": f"https://www.cboe.com/delayed_quotes/{sym.lower()}/quote_table",
+                "Origin": "https://www.cboe.com",
+            },
+            timeout=16.0,
+            max_total_sec=35.0,
+        )
+        if cache_path is not None and isinstance(doc, dict):
+            try:
+                tmp = cache_path.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(doc), encoding="utf-8")
+                tmp.replace(cache_path)
+            except Exception:
+                pass
+        return doc
+    except Exception:
+        # Stale-while-error fallback: BSM live re-pricing adjusts delayed CBOE quotes to real-time CNBC spot!
+        if cache_path is not None and cache_path.is_file() and cached_age < max_stale_sec:
+            return json.loads(cache_path.read_text(encoding="utf-8"))
+        raise
+    finally:
+        if lock_fh is not None:
+            try:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                lock_fh.close()
+            except Exception:
+                pass
 
 
 def fetch_cboe_us_chain(
