@@ -52,7 +52,14 @@ from risk import (
     place_option_order_with_shield,
     validate_option_candidate,
 )
-from strategies import SLOT_CONFIGS, SlotConfig, evaluate_exits, generate_entries
+from strategies import (
+    SLOT_CONFIGS,
+    SlotConfig,
+    _rank_us_mean_reversion,
+    _rank_us_trend_leaders,
+    evaluate_exits,
+    generate_entries,
+)
 
 COMMIT8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
 _STOP_REQUESTED = False
@@ -184,7 +191,7 @@ class SlotRunner:
     def _get_us_chain_cached(self, underlying: str, live_spot: float) -> list[OptionQuote]:
         now_s = time.time()
         cached = self.us_chain_cache.get(underlying)
-        if cached and (now_s - cached[0]) < 150.0:
+        if cached and (now_s - cached[0]) < 240.0:
             return cached[1]
         try:
             chain = fetch_cboe_us_chain(underlying, live_spot)
@@ -343,31 +350,34 @@ class SlotRunner:
             acct = self.client.get_account()
             positions = self.client.get_positions()
 
-        # 9. Fetch ONLY the CBOE option chains actually needed (shared disk cache prevents 503 storms)
+        # 9. Signal-first lazy CBOE chain fetching: ZERO wasted downloads when flat-wait or full!
         us_chains: dict[str, list[OptionQuote]] = {}
-        if is_us_regular_session(now_utc) and equities:
+        open_count_now = sum(1 for p in positions if abs(p.qty) > 1e-12)
+        mins_open_now = (now_utc.hour * 60 + now_utc.minute) - (14 * 60 + 30)
+        if is_us_regular_session(now_utc) and equities and 16 <= mins_open_now <= 360:
             priority: list[str] = []
-            if int(self.audit_cache.get("us_option_fills", 0)) == 0:
+            if self.cfg.slot_id in ("O2", "O4", "O5") and int(self.audit_cache.get("us_option_fills", 0)) == 0:
                 priority.extend(["SPY", "QQQ"])
-            if self.cfg.slot_id in ("O1", "O3", "O5", "O6", "O7", "O8"):
-                for base_sym in ("SPY", "QQQ"):
-                    if base_sym not in priority:
-                        priority.append(base_sym)
-                if self.cfg.slot_id != "O6":
-                    movers = sorted(
-                        equities.values(),
-                        key=lambda r: abs(r.open_change_pct) * 2.0 + abs(r.change_15m_pct) * 2.0,
-                        reverse=True,
-                    )
-                    for m in movers[:5]:
-                        if m.symbol not in priority:
-                            priority.append(m.symbol)
+            elif open_count_now < self.cfg.max_open_positions:
+                if self.cfg.slot_id == "O6" and mins_open_now >= 25:
+                    for idx_sym in ("QQQ", "SPY"):
+                        r = equities.get(idx_sym)
+                        if r and abs(r.open_change_pct) >= 0.22:
+                            priority.append(idx_sym)
+                elif self.cfg.slot_id in ("O1", "O5", "O7") and mins_open_now >= 25:
+                    for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
+                        if sym not in priority:
+                            priority.append(sym)
+                elif self.cfg.slot_id in ("O3", "O8") and mins_open_now >= 20:
+                    for _, sym, _, _ in _rank_us_mean_reversion(equities)[:2]:
+                        if sym not in priority:
+                            priority.append(sym)
             for sym in priority:
                 if sym in equities:
                     us_chains[sym] = self._get_us_chain_cached(sym, equities[sym].spot)
 
         deribit_books: list[OptionQuote] = []
-        if self.cfg.slot_id in ("O2", "O4", "O5"):
+        if self.cfg.slot_id in ("O2", "O4") or (self.cfg.slot_id == "O5" and not is_us_regular_session(now_utc)):
             try:
                 deribit_books = fetch_deribit_usdc_books(self.tradable_deribit)
             except Exception as exc:
