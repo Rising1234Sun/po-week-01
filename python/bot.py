@@ -368,7 +368,14 @@ class SlotRunner:
                     for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
                         if sym not in priority:
                             priority.append(sym)
-                elif self.cfg.slot_id in ("O3", "O8") and mins_open_now >= 20:
+                elif self.cfg.slot_id == "O8" and mins_open_now >= 45:
+                    for _, sym, _, _ in _rank_us_trend_leaders(equities)[:2]:
+                        if sym not in priority:
+                            priority.append(sym)
+                    for _, sym, _, _ in _rank_us_mean_reversion(equities)[:2]:
+                        if sym not in priority:
+                            priority.append(sym)
+                elif self.cfg.slot_id == "O3" and mins_open_now >= 20:
                     for _, sym, _, _ in _rank_us_mean_reversion(equities)[:2]:
                         if sym not in priority:
                             priority.append(sym)
