@@ -1,0 +1,38 @@
+{
+  "handle": "beacon-ridge-qzd5",
+  "order": {
+    "accepted_at": "2026-12-29T04:42:38.892786Z",
+    "agent_id": "agt_vi3gjzunn4yrfhudu4ewpjfswe",
+    "asset_class": "crypto",
+    "client_order_id": "mf1:ing7kay6ferxdfvewq24wz33cu4raihtvsnqpk4t",
+    "event_seq": 6031195,
+    "extended_hours": false,
+    "fees": "0",
+    "filled_qty": "0",
+    "id": "ord_52tje57uppzkahbysh5ba7nske",
+    "limit_price": "1",
+    "order_class": "simple",
+    "qty": "0.0001",
+    "seq": 1,
+    "side": "buy",
+    "status": "accepted",
+    "symbol": "BTC-USD",
+    "time_in_force": "gtc",
+    "type": "limit",
+    "updated_at": "2026-12-29T04:42:38.892786Z"
+  },
+  "receipt": {
+    "agent_id": "agt_vi3gjzunn4yrfhudu4ewpjfswe",
+    "body_hash": "0e79d575e56356aaf604f3c012bd9739d54eca99dd0fd32099fd1d57f5caa808",
+    "client_order_id": "mf1:ing7kay6ferxdfvewq24wz33cu4raihtvsnqpk4t",
+    "commitment": "d27b5cfd159575c3ddd89b36029bf411d4564274023e45ba817397c58cceb5d2",
+    "event_seq": 6031195,
+    "key_id": "receipt-398e9ec12bbe",
+    "log_origin": "predicted.gg/log",
+    "order_id": "ord_52tje57uppzkahbysh5ba7nske",
+    "seq": 1,
+    "server_time": "2026-12-29T04:42:38.892786Z",
+    "signature": "XMeKDlwK8hEKfeVWD29NMZ+kZgR0R4Ujox8z5iez7PlM8BexAbyYuqCY4vVAWIT46ejre2cDBO76m8GUPaTJAw==",
+    "version": 1
+  }
+}
