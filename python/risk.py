@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
+import re
 import time
 from typing import Any
 
@@ -345,6 +346,22 @@ class DailyRiskState:
             or self.locked_profit_split == self.split_day
         )
 
+    def ratchet_triggered(self, equity: float, arm_ret: float, keep_ratio: float, high_arm_ret: float | None = None, high_keep_ratio: float = 0.72) -> tuple[bool, str]:
+        """Intraday Equity Profit Ratchet: lock in winning days before profits evaporate."""
+        if self.split_open_equity <= 0.0:
+            return False, ""
+        peak_ret = (self.split_peak_equity - self.split_open_equity) / self.split_open_equity
+        cur_ret = (equity - self.split_open_equity) / self.split_open_equity
+        if high_arm_ret is not None and peak_ret >= high_arm_ret:
+            floor_ret = peak_ret * high_keep_ratio
+            if cur_ret <= floor_ret:
+                return True, f"high_ratchet_peak={peak_ret*100:+.2f}%_floor={floor_ret*100:+.2f}%_now={cur_ret*100:+.2f}%"
+        if peak_ret >= arm_ret:
+            floor_ret = peak_ret * keep_ratio
+            if cur_ret <= floor_ret:
+                return True, f"ratchet_peak={peak_ret*100:+.2f}%_floor={floor_ret*100:+.2f}%_now={cur_ret*100:+.2f}%"
+        return False, ""
+
     def effective_profit_lock(
         self,
         bench: LeaderboardBenchmark | None,
@@ -369,13 +386,15 @@ class DailyRiskState:
         return target
 
 
+TAGGED_COID_RE = re.compile(r"^mf1\.[0-9a-f]{8}\.\d+$", re.IGNORECASE)
+
+
 def audit_order_tagging_full(
     client: PredictedClient,
     commit8: str,
 ) -> dict[str, Any]:
     """Full-pagination audit of tagged_orders / orders_accepted and US option fills."""
     orders = client.list_all_orders(status="all")
-    prefix = f"mf1.{commit8}."
     accepted = 0
     tagged = 0
     option_fills = 0
@@ -393,7 +412,7 @@ def audit_order_tagging_full(
 
         if status not in ("rejected", "refused"):
             accepted += 1
-            if coid.startswith(prefix):
+            if TAGGED_COID_RE.fullmatch(coid):
                 tagged += 1
         if filled_qty > 0.0:
             if asset_class == "option":

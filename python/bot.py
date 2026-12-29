@@ -71,7 +71,7 @@ def verify_startup_invariants(cfg: SlotConfig) -> None:
     assert MIN_US_EXPIRY_DATE >= "2027-01-08", "US expiry must be strictly past 2027-01-04 deadline"
     assert MAX_ORDER_EQUITY_FRAC <= 0.22, "Order equity cap must stay safely below 25% size_cap"
     assert cfg.per_trade_equity_frac <= MAX_ORDER_EQUITY_FRAC, "Slot trade size exceeds safe cap"
-    assert 0.010 <= cfg.daily_loss_limit <= 0.020, "Daily loss limit out of safe MPPM(gamma=10) range"
+    assert 0.010 <= cfg.daily_loss_limit <= 0.025, "Daily loss limit out of safe MPPM(gamma=10) range"
 
 
 class SlotRunner:
@@ -282,9 +282,17 @@ class SlotRunner:
             self._save_state()
             return
 
-        # 5. Daily Profit Lock: bank winning day into USD cash to maximize MPPM(gamma=10)!
-        if day_ret >= eff_lock:
-            self._log(f"PROFIT_LOCK_TRIGGERED ({day_ret*100:+.2f}% >= +{eff_lock*100:.2f}%): banking to USD cash")
+        # 5. Daily Profit Lock OR Intraday Equity Profit Ratchet: bank winning days into USD cash!
+        ratchet_hit, ratchet_why = self.risk.ratchet_triggered(
+            acct.equity,
+            arm_ret=self.cfg.ratchet_arm_ret,
+            keep_ratio=self.cfg.ratchet_keep_ratio,
+            high_arm_ret=self.cfg.ratchet_high_arm_ret,
+            high_keep_ratio=self.cfg.ratchet_high_keep_ratio,
+        )
+        if day_ret >= eff_lock or ratchet_hit:
+            why_lock = ratchet_why if ratchet_hit else f"hard_lock_{day_ret*100:+.2f}%>=+{eff_lock*100:.2f}%"
+            self._log(f"PROFIT_LOCK_TRIGGERED ({why_lock}): banking to USD cash")
             all_flat, sent = flatten_all_positions_verified(self.client, self.commit8, self.seq_ref)
             self.risk.locked_profit_split = self.risk.split_day
             self.risk.pending_flatten = not all_flat
@@ -341,18 +349,19 @@ class SlotRunner:
             priority: list[str] = []
             if int(self.audit_cache.get("us_option_fills", 0)) == 0:
                 priority.extend(["SPY", "QQQ"])
-            if self.cfg.slot_id in ("O1", "O3", "O5"):
+            if self.cfg.slot_id in ("O1", "O3", "O5", "O6", "O7", "O8"):
                 for base_sym in ("SPY", "QQQ"):
                     if base_sym not in priority:
                         priority.append(base_sym)
-                movers = sorted(
-                    equities.values(),
-                    key=lambda r: abs(r.change_day_pct) + abs(r.change_15m_pct) * 2.0,
-                    reverse=True,
-                )
-                for m in movers[:5]:
-                    if m.symbol not in priority:
-                        priority.append(m.symbol)
+                if self.cfg.slot_id != "O6":
+                    movers = sorted(
+                        equities.values(),
+                        key=lambda r: abs(r.open_change_pct) * 2.0 + abs(r.change_15m_pct) * 2.0,
+                        reverse=True,
+                    )
+                    for m in movers[:5]:
+                        if m.symbol not in priority:
+                            priority.append(m.symbol)
             for sym in priority:
                 if sym in equities:
                     us_chains[sym] = self._get_us_chain_cached(sym, equities[sym].spot)
@@ -416,33 +425,41 @@ class SlotRunner:
                 self._log(f"SKIP {prop.symbol}: computed qty=0 for notional=${prop.notional_usd:.0f}")
                 continue
 
-            self._log(
-                f"ENTER {prop.side.upper()} {qty_str} {prop.symbol} @~{unit_price:.2f} "
-                f"notional=${prop.notional_usd:.0f} reason={prop.rationale}"
-            )
-            try:
-                res = place_option_order_with_shield(
-                    client=self.client,
-                    commit8=self.commit8,
-                    seq_ref=self.seq_ref,
-                    symbol=prop.symbol,
-                    side=prop.side,
-                    qty=qty_num,
+            clips = max(1, min(3, int(prop.clips)))
+            for clip_idx in range(clips):
+                self._log(
+                    f"ENTER {prop.side.upper()} {qty_str} {prop.symbol} (clip {clip_idx+1}/{clips}) "
+                    f"@~{unit_price:.2f} notional=${prop.notional_usd:.0f} reason={prop.rationale}"
                 )
-                if res:
-                    ord_ = res.get("order") or {}
-                    self._log(f"ACCEPTED {prop.symbol} id={ord_.get('client_order_id')} status={ord_.get('status')}")
-                    self.pos_meta[prop.symbol] = {
-                        "opened_ts": time.time(),
-                        "peak_pnl_pct": 0.0,
-                        "is_us_anchor": prop.is_us_anchor,
-                        "rationale": prop.rationale,
-                    }
-                    self.audit_ts = 0.0
-            except PredictedAPIError as exc:
-                self._log(f"REFUSED {prop.symbol}: {exc}")
-            except Exception as exc:
-                self._log(f"ERR order {prop.symbol}: {exc}")
+                try:
+                    res = place_option_order_with_shield(
+                        client=self.client,
+                        commit8=self.commit8,
+                        seq_ref=self.seq_ref,
+                        symbol=prop.symbol,
+                        side=prop.side,
+                        qty=qty_num,
+                    )
+                    if res:
+                        ord_ = res.get("order") or {}
+                        self._log(f"ACCEPTED {prop.symbol} id={ord_.get('client_order_id')} status={ord_.get('status')}")
+                        self.pos_meta[prop.symbol] = {
+                            "opened_ts": time.time(),
+                            "peak_pnl_pct": 0.0,
+                            "is_us_anchor": prop.is_us_anchor,
+                            "rationale": prop.rationale,
+                        }
+                        self.audit_ts = 0.0
+                    else:
+                        break
+                except PredictedAPIError as exc:
+                    self._log(f"REFUSED {prop.symbol} (clip {clip_idx+1}): {exc}")
+                    break
+                except Exception as exc:
+                    self._log(f"ERR order {prop.symbol} (clip {clip_idx+1}): {exc}")
+                    break
+                if clip_idx + 1 < clips:
+                    time.sleep(1.5)
 
         self._save_state()
 

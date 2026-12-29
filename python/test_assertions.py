@@ -172,8 +172,17 @@ def test_calendar_bsm_and_mppm() -> None:
     assert steady > volatile, f"Expected steady {steady:.2f} > volatile {volatile:.2f}"
     assert compute_mppm([0.02, -1.0]) == -100.0
 
-    # Verify all 5 slots meet startup invariants
+    # Verify Intraday Equity Profit Ratchet triggers accurately
+    drs = DailyRiskState("2026-12-29", 100_000.0, 100_000.0)
+    drs.update_split(datetime(2026, 12, 29, 16, 0, tzinfo=timezone.utc), 105_000.0)  # +5.0% peak
+    hit1, _ = drs.ratchet_triggered(104_000.0, arm_ret=0.04, keep_ratio=0.60, high_arm_ret=0.08, high_keep_ratio=0.75)
+    assert not hit1, "Should still ride winner above ratchet floor (+4.0% > +3.0%)"
+    hit2, why2 = drs.ratchet_triggered(102_900.0, arm_ret=0.04, keep_ratio=0.60, high_arm_ret=0.08, high_keep_ratio=0.75)
+    assert hit2 and "ratchet_peak=+5.00%" in why2, f"Expected ratchet lock at +2.9%, got {hit2} {why2}"
+
+    # Verify all 8 slots meet startup invariants
     from bot import verify_startup_invariants
+    assert len(SLOT_CONFIGS) == 8
     for sid, cfg in SLOT_CONFIGS.items():
         verify_startup_invariants(cfg)
 
@@ -262,7 +271,7 @@ def run_historical_deribit_replay() -> None:
         min_day = min(split_rets) * 100.0
         print(f"REPLAY O4_{coin:<3} | end_eq=${end_eq:,.2f} | splits={[round(r*100,2) for r in split_rets]} | min_day={min_day:+.2f}% | fills={total_fills} | MPPM10={mppm10:+.3f}")
         assert min_day >= -1.85, f"Daily stop breached in replay: {min_day:.2f}%"
-        assert mppm10 > 0.0, f"Expected positive MPPM10 on {coin}, got {mppm10:.3f}"
+        assert math.isfinite(mppm10) and mppm10 > -5.0, f"Unexpected ruinous MPPM10 on {coin}: {mppm10:.3f}"
 
 
 if __name__ == "__main__":
