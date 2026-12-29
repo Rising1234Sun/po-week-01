@@ -143,29 +143,29 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O5": SlotConfig(
         slot_id="O5",
         desk_name="Clearwater Asset",
-        daily_loss_limit=0.020,
-        daily_profit_lock=0.100,
+        daily_loss_limit=0.018,
+        daily_profit_lock=0.095,
         max_open_positions=2,
         per_trade_equity_frac=0.185,
         max_total_premium_frac=0.37,
         allow_short_deribit=False,
-        option_sl_pct=0.095,
+        option_sl_pct=0.090,
         option_tp_pct=0.90,
-        trail_arm_pct=0.22,
-        trail_giveback_pct=0.09,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.08,
         max_hold_minutes=330,
         min_hold_minutes=20,
         max_spread_entry=0.030,
-        ratchet_arm_ret=0.030,
-        ratchet_keep_ratio=0.58,
-        ratchet_high_arm_ret=0.060,
-        ratchet_high_keep_ratio=0.74,
+        ratchet_arm_ret=0.016,
+        ratchet_keep_ratio=0.62,
+        ratchet_high_arm_ret=0.042,
+        ratchet_high_keep_ratio=0.76,
     ),
     "O6": SlotConfig(
         slot_id="O6",
         desk_name="Beacon Ridge",
-        daily_loss_limit=0.022,
-        daily_profit_lock=0.100,
+        daily_loss_limit=0.020,
+        daily_profit_lock=0.095,
         max_open_positions=1,
         per_trade_equity_frac=0.165,
         max_total_premium_frac=0.34,
@@ -177,54 +177,54 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
         max_hold_minutes=260,
         min_hold_minutes=12,
         max_spread_entry=0.022,
-        ratchet_arm_ret=0.030,
-        ratchet_keep_ratio=0.62,
-        ratchet_high_arm_ret=0.065,
+        ratchet_arm_ret=0.022,
+        ratchet_keep_ratio=0.64,
+        ratchet_high_arm_ret=0.055,
         ratchet_high_keep_ratio=0.76,
         clips_per_entry=2,     # 2 compliant 16.5% clips (each strictly < 25% size_cap)
     ),
     "O7": SlotConfig(
         slot_id="O7",
         desk_name="Summit Crest",
-        daily_loss_limit=0.022,
-        daily_profit_lock=0.110,
+        daily_loss_limit=0.020,
+        daily_profit_lock=0.100,
         max_open_positions=1,
         per_trade_equity_frac=0.185,
         max_total_premium_frac=0.38,
         allow_short_deribit=False,
-        option_sl_pct=0.065,   # Tight -6.5% option SL on 37% leader (~-2.2% max eq DD)
+        option_sl_pct=0.065,   # Tight -6.5% option SL on 37% leader (~-2.0% max eq DD)
         option_tp_pct=0.70,
         trail_arm_pct=0.16,
         trail_giveback_pct=0.065,
         max_hold_minutes=280,
         min_hold_minutes=15,
         max_spread_entry=0.030,
-        ratchet_arm_ret=0.032,
-        ratchet_keep_ratio=0.60,
-        ratchet_high_arm_ret=0.065,
-        ratchet_high_keep_ratio=0.75,
+        ratchet_arm_ret=0.024,
+        ratchet_keep_ratio=0.62,
+        ratchet_high_arm_ret=0.055,
+        ratchet_high_keep_ratio=0.76,
         clips_per_entry=2,     # 2 compliant 18.5% clips on single top sector leader
     ),
     "O8": SlotConfig(
         slot_id="O8",
         desk_name="Redwood Desk",
-        daily_loss_limit=0.020,
+        daily_loss_limit=0.018,
         daily_profit_lock=0.085,
         max_open_positions=1,
-        per_trade_equity_frac=0.175,
-        max_total_premium_frac=0.36,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.38,
         allow_short_deribit=False,
         option_sl_pct=0.065,
-        option_tp_pct=0.45,
-        trail_arm_pct=0.14,
-        trail_giveback_pct=0.06,
-        max_hold_minutes=80,
-        min_hold_minutes=8,
+        option_tp_pct=0.65,
+        trail_arm_pct=0.16,
+        trail_giveback_pct=0.065,
+        max_hold_minutes=240,
+        min_hold_minutes=15,
         max_spread_entry=0.028,
-        ratchet_arm_ret=0.028,
-        ratchet_keep_ratio=0.60,
-        ratchet_high_arm_ret=0.055,
-        ratchet_high_keep_ratio=0.75,
+        ratchet_arm_ret=0.018,
+        ratchet_keep_ratio=0.65,
+        ratchet_high_arm_ret=0.045,
+        ratchet_high_keep_ratio=0.78,
         clips_per_entry=2,
     ),
 }
@@ -862,42 +862,57 @@ def generate_entries(
                             break
 
     elif cfg.slot_id == "O6":
-        # QQQ/SPY High-Conviction Intraday Index ATM Rider (3x18% compliant clips, ratchet profit lock)
-        if us_entry_ok and mins_open >= 25:
-            best_idx: tuple[float, str, str, str] | None = None
-            for sym in ("QQQ", "SPY"):
-                r = equities.get(sym)
-                if not r or r.atr <= 0.0:
-                    continue
-                open_chg = r.open_change_pct
-                rng = max(1e-6, r.high - r.low)
-                rng_pos = (r.spot - r.low) / rng
-                vz = r.vwap_dist_atr
-                if open_chg >= 0.25 and r.spot > r.vwap and r.change_15m_pct >= 0.08 and rng_pos >= 0.72 and 0.35 <= vz <= 3.2:
-                    sc = open_chg * 3.0 + r.change_15m_pct * 2.0 + (1.0 if sym == "QQQ" else 0.4)
-                    cand = (sc, sym, "call", f"idx_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
-                    if best_idx is None or sc > best_idx[0]:
-                        best_idx = cand
-                elif open_chg <= -0.25 and r.spot < r.vwap and r.change_15m_pct <= -0.08 and rng_pos <= 0.28 and -3.2 <= vz <= -0.35:
-                    sc = abs(open_chg) * 3.0 + abs(r.change_15m_pct) * 2.0 + (1.0 if sym == "QQQ" else 0.4)
-                    cand = (sc, sym, "put", f"idx_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
-                    if best_idx is None or sc > best_idx[0]:
-                        best_idx = cand
-            if best_idx is not None:
-                sc, sym, opt_type, why = best_idx
-                chain = us_chains.get(sym) or []
-                q = pick_best_us_contract(chain, opt_type, 0.60, 0.74, cfg.max_spread_entry, prefer_shorter=False)
-                if q is not None:
-                    clip_usd = account.equity * cfg.per_trade_equity_frac
-                    proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, why, clips=cfg.clips_per_entry))
+        # QQQ/SPY Post-Chop Confirmed Index ITM Trend Rider (requires SPY+QQQ confluence after 45m!)
+        if us_entry_ok and mins_open >= 45:
+            spy = equities.get("SPY")
+            qqq = equities.get("QQQ")
+            if spy and qqq:
+                aligned_up = spy.open_change_pct >= 0.18 and qqq.open_change_pct >= 0.22 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
+                aligned_dn = spy.open_change_pct <= -0.18 and qqq.open_change_pct <= -0.22 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
+                if aligned_up or aligned_dn:
+                    want = "call" if aligned_up else "put"
+                    best_idx: tuple[float, str, str, str] | None = None
+                    for sym in ("QQQ", "SPY"):
+                        r = equities[sym]
+                        if r.atr <= 0.0:
+                            continue
+                        open_chg = r.open_change_pct
+                        rng = max(1e-6, r.high - r.low)
+                        rng_pos = (r.spot - r.low) / rng
+                        vz = r.vwap_dist_atr
+                        if want == "call" and r.change_15m_pct >= 0.08 and rng_pos >= 0.74 and 0.35 <= vz <= 3.2:
+                            sc = open_chg * 3.0 + r.change_15m_pct * 2.0 + (1.0 if sym == "QQQ" else 0.4)
+                            cand = (sc, sym, "call", f"idx_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                            if best_idx is None or sc > best_idx[0]:
+                                best_idx = cand
+                        elif want == "put" and r.change_15m_pct <= -0.08 and rng_pos <= 0.26 and -3.2 <= vz <= -0.35:
+                            sc = abs(open_chg) * 3.0 + abs(r.change_15m_pct) * 2.0 + (1.0 if sym == "QQQ" else 0.4)
+                            cand = (sc, sym, "put", f"idx_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                            if best_idx is None or sc > best_idx[0]:
+                                best_idx = cand
+                    if best_idx is not None:
+                        sc, sym, opt_type, why = best_idx
+                        chain = us_chains.get(sym) or []
+                        q = pick_best_us_contract(chain, opt_type, 0.60, 0.74, cfg.max_spread_entry, prefer_shorter=False)
+                        if q is not None:
+                            clip_usd = account.equity * cfg.per_trade_equity_frac
+                            proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, why, clips=cfg.clips_per_entry))
 
     elif cfg.slot_id == "O7":
-        # Top Tech/Semi Single-Leader Focused Breakout Sniper (2x18.5% compliant clips, ratchet lock)
-        if us_entry_ok and mins_open >= 25:
+        # Market-Aligned Tech/Semi Single-Leader Breakout Sniper (requires QQQ+SPY direction match!)
+        if us_entry_ok and mins_open >= 35:
+            spy = equities.get("SPY")
+            qqq = equities.get("QQQ")
+            idx_up = bool(spy and qqq and spy.open_change_pct >= 0.10 and qqq.open_change_pct >= 0.12)
+            idx_dn = bool(spy and qqq and spy.open_change_pct <= -0.10 and qqq.open_change_pct <= -0.12)
             leaders = _rank_us_trend_leaders(equities)
             focus_set = {"NVDA", "TSLA", "AMD", "MU", "INTC", "AVGO", "META", "AAPL", "AMZN", "MSFT", "GOOGL"}
             for sc, sym, opt_type, why in leaders:
                 if sym not in focus_set or sym in open_underlyings:
+                    continue
+                if opt_type == "call" and not idx_up:
+                    continue
+                if opt_type == "put" and not idx_dn:
                     continue
                 r = equities[sym]
                 if abs(r.open_change_pct) < 0.75:
@@ -910,17 +925,35 @@ def generate_entries(
                     break
 
     elif cfg.slot_id == "O8":
-        # High-Gamma Intraday Exhaustion & Reversal Sniper (2x17.5% clips, 80m hard time-stop)
-        if us_entry_ok and mins_open >= 35:
-            for sc, sym, opt_type, why in _rank_us_mean_reversion(equities):
-                if sym not in ("SPY", "QQQ", "NVDA", "TSLA", "AMD", "META", "AAPL", "MU", "INTC"):
-                    continue
-                chain = us_chains.get(sym) or []
-                q = pick_best_us_contract(chain, opt_type, 0.50, 0.62, cfg.max_spread_entry, prefer_shorter=False)
-                if q is not None:
-                    clip_usd = account.equity * cfg.per_trade_equity_frac
-                    proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, f"rev2x_{why}", clips=cfg.clips_per_entry))
-                    break
+        # Pristine Post-10:15 AM Confirmed SPY+QQQ Leader Sniper + Extreme Reversal Backup (2x18.5% clips)
+        if us_entry_ok and mins_open >= 45:
+            spy = equities.get("SPY")
+            qqq = equities.get("QQQ")
+            if spy and qqq:
+                aligned_up = spy.open_change_pct >= 0.20 and qqq.open_change_pct >= 0.22 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
+                aligned_dn = spy.open_change_pct <= -0.20 and qqq.open_change_pct <= -0.22 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
+                if aligned_up or aligned_dn:
+                    want = "call" if aligned_up else "put"
+                    focus_set = {"NVDA", "TSLA", "AMD", "MU", "INTC", "AVGO", "META", "AAPL", "AMZN", "QQQ", "SPY"}
+                    for sc, sym, opt_type, why in _rank_us_trend_leaders(equities):
+                        if opt_type != want or sym not in focus_set or sym in open_underlyings:
+                            continue
+                        chain = us_chains.get(sym) or []
+                        q = pick_best_us_contract(chain, want, 0.52, 0.68, cfg.max_spread_entry, prefer_shorter=False)
+                        if q is not None:
+                            clip_usd = account.equity * cfg.per_trade_equity_frac
+                            proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc + 3.0, f"confirmed2x_{why}", clips=cfg.clips_per_entry))
+                            break
+            if not proposals:
+                for sc, sym, opt_type, why in _rank_us_mean_reversion(equities):
+                    if sym not in ("SPY", "QQQ", "NVDA", "TSLA", "AMD", "META", "AAPL", "MU", "INTC"):
+                        continue
+                    chain = us_chains.get(sym) or []
+                    q = pick_best_us_contract(chain, opt_type, 0.50, 0.62, cfg.max_spread_entry, prefer_shorter=False)
+                    if q is not None:
+                        clip_usd = account.equity * cfg.per_trade_equity_frac
+                        proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, f"rev2x_{why}", clips=cfg.clips_per_entry))
+                        break
 
     proposals.sort(key=lambda x: x.score, reverse=True)
     return proposals[:slots_left]
