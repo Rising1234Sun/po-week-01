@@ -89,7 +89,7 @@ class PredictedClient:
         method: str,
         path: str,
         payload: dict[str, Any] | None = None,
-        retries: int = 3,
+        retries: int = 5,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -112,7 +112,14 @@ class PredictedClient:
                 body = exc.read().decode("utf-8", errors="replace")
                 err = PredictedAPIError(exc.code, path, body)
                 if exc.code in (429, 500, 502, 503, 504) and attempt + 1 < retries:
-                    time.sleep(1.2 * (attempt + 1))
+                    wait_s = 1.2 * (attempt + 1)
+                    if exc.code == 429:
+                        ra = err.details.get("retry_after_seconds") or exc.headers.get("Retry-After")
+                        try:
+                            wait_s = max(wait_s, min(20.0, float(ra) + 0.6))
+                        except (TypeError, ValueError):
+                            wait_s = max(wait_s, 6.0)
+                    time.sleep(wait_s)
                     last_exc = err
                     continue
                 raise err from exc
