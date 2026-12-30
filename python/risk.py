@@ -29,7 +29,7 @@ from pricing import estimate_roundtrip_friction_pct, parse_contract
 # Hard invariant constants (asserted at startup and in unit tests)
 MAX_SPREAD_RATIO = 0.045          # Strictly <= 4.5% (dodges >5% penalty & >10% refusal)
 MIN_US_OPTION_BID = 2.00          # Avoid penny options where $0.65 fee + spread eats 15-30%
-MIN_US_EXPIRY_DATE = "2027-01-08" # Strictly after 2027-01-04 race deadline (7-25 DTE)
+MIN_US_EXPIRY_DATE = "2027-01-05" # Strictly after 2027-01-04T21:30Z race deadline (zero race-window expiry!)
 MAX_US_EXPIRY_DATE = "2027-01-29"
 MAX_ORDER_EQUITY_FRAC = 0.20      # Strictly below predicted.gg 25% size_cap
 MAX_CLOSE_CHUNK_FRAC = 0.18       # Chunk large closes to stay under 25% size_cap
@@ -67,6 +67,12 @@ def current_nyse_split_day(now_utc: datetime | None = None) -> str:
         if ymd == d and hm < 21 * 60:
             return d
     return NYSE_SCORING_DAYS[-1]
+
+
+def current_utc_split_day(now_utc: datetime | None = None) -> str:
+    """UTC calendar day (YYYY-MM-DD) matching predicted.gg's 365-day pure-Deribit grid."""
+    now = now_utc or datetime.now(timezone.utc)
+    return now.strftime("%Y-%m-%d")
 
 
 def is_us_regular_session(now_utc: datetime | None = None) -> bool:
@@ -316,9 +322,10 @@ class DailyRiskState:
     pending_flatten: bool = False
     daily_loss_limit: float = 0.015
     daily_profit_lock: float = 0.035
+    split_mode: str = "nyse"
 
     def update_split(self, now_utc: datetime, equity: float) -> None:
-        day = current_nyse_split_day(now_utc)
+        day = current_utc_split_day(now_utc) if self.split_mode == "utc" else current_nyse_split_day(now_utc)
         if day != self.split_day:
             self.split_day = day
             self.split_open_equity = equity
