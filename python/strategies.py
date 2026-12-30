@@ -1,14 +1,16 @@
-"""Eight orthogonal options trading strategies (Slots O1-O8) for predicted-options-all-week-01.
+"""Ten orthogonal options trading strategies (Slots O1-O10) for predicted-options-all-week-01.
 
-Slot profiles:
+Slot profiles (3-tier fleet):
   O1: US Equity Trend Leader Intraday Delta Momentum
   O2: Deribit 24/7 Crypto Options Vol-Breakout & Directional Trend (+ NYSE grid anchor)
-  O3: US Index & Mega-Cap Intraday Extreme Mean-Reversion High-Gamma Sniper
+  O3: US Index & Mega-Cap High-Gamma Intraday Exhaustion/Reversal Sniper (4x18.5% clips)
   O4: Deribit High-IV OTM European Cash-Settled Theta Harvester (short vol) + NYSE grid anchor
-  O5: Low-Frequency High-Conviction Cross-Asset Championship Sniper (leaderboard-aware)
-  O6: QQQ/SPY Intraday Index ITM Trend Rider (2x16.5% compliant clips + Equity Profit Ratchet)
-  O7: Top Tech/Semi Single-Leader Focused Breakout Sniper (2x18.5% clips + Equity Profit Ratchet)
-  O8: High-Gamma Intraday Exhaustion & Reversal Sniper (2x17.5% clips + 80m hard time-stop)
+  O5: Pure-NYSE SPY+QQQ Confluence Championship Sniper (off-hours 100% cash)
+  O6: Early-Impulse QQQ/SPY/IWM Post-Deadline High-Gamma Breakout Rider (4x19% clips)
+  O7: Market-Aligned Top Tech/Semi Single-Leader High-Gamma Sniper (4x18.5% clips)
+  O8: Confirmed SPY/QQQ Post-Deadline High-Gamma Index Compounder (4x19% clips)
+  O9: Pure-Deribit 24/7 UTC-Grid High-Gamma Momentum Compounder (0 US fills, T=9 UTC splits)
+  O10: Pure-Deribit 24/7 UTC-Grid Reversal + Vol-Harvest Hybrid (0 US fills, T=9 UTC splits)
 """
 
 from __future__ import annotations
@@ -53,6 +55,9 @@ class SlotConfig:
     ratchet_high_arm_ret: float = 0.060
     ratchet_high_keep_ratio: float = 0.72
     clips_per_entry: int = 1
+    split_mode: str = "nyse"
+    pure_deribit_utc: bool = False
+    max_daily_waves: int = 1
 
 
 SLOT_CONFIGS: dict[str, SlotConfig] = {
@@ -101,23 +106,25 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O3": SlotConfig(
         slot_id="O3",
         desk_name="Northwind Desk",
-        daily_loss_limit=0.014,
-        daily_profit_lock=0.035,
-        max_open_positions=2,
-        per_trade_equity_frac=0.09,
-        max_total_premium_frac=0.18,
+        daily_loss_limit=0.040,
+        daily_profit_lock=0.600,
+        max_open_positions=1,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.15,
-        option_tp_pct=0.35,
-        trail_arm_pct=0.14,
-        trail_giveback_pct=0.06,
-        max_hold_minutes=95,
+        option_sl_pct=0.060,
+        option_tp_pct=0.90,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=110,
         min_hold_minutes=8,
-        max_spread_entry=0.035,
-        ratchet_arm_ret=0.016,
-        ratchet_keep_ratio=0.60,
-        ratchet_high_arm_ret=0.028,
-        ratchet_high_keep_ratio=0.75,
+        max_spread_entry=0.032,
+        ratchet_arm_ret=0.140,
+        ratchet_keep_ratio=0.72,
+        ratchet_high_arm_ret=0.300,
+        ratchet_high_keep_ratio=0.82,
+        clips_per_entry=4,
+        max_daily_waves=2,
     ),
     "O4": SlotConfig(
         slot_id="O4",
@@ -164,68 +171,121 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O6": SlotConfig(
         slot_id="O6",
         desk_name="Beacon Ridge",
-        daily_loss_limit=0.022,
-        daily_profit_lock=0.140,
+        daily_loss_limit=0.042,
+        daily_profit_lock=0.650,
         max_open_positions=1,
-        per_trade_equity_frac=0.180,
-        max_total_premium_frac=0.55,
+        per_trade_equity_frac=0.190,
+        max_total_premium_frac=0.78,
         allow_short_deribit=False,
         option_sl_pct=0.060,
-        option_tp_pct=0.65,
-        trail_arm_pct=0.22,
-        trail_giveback_pct=0.09,
+        option_tp_pct=0.95,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.070,
         max_hold_minutes=280,
-        min_hold_minutes=15,
-        max_spread_entry=0.022,
-        ratchet_arm_ret=0.040,
-        ratchet_keep_ratio=0.64,
-        ratchet_high_arm_ret=0.080,
-        ratchet_high_keep_ratio=0.76,
-        clips_per_entry=3,     # 3 compliant 18.0% clips (each strictly < 25% size_cap)
+        min_hold_minutes=10,
+        max_spread_entry=0.028,
+        ratchet_arm_ret=0.160,
+        ratchet_keep_ratio=0.72,
+        ratchet_high_arm_ret=0.350,
+        ratchet_high_keep_ratio=0.82,
+        clips_per_entry=4,     # 4 compliant 19.0% clips (76% deployed, each < 25% size_cap)
+        max_daily_waves=2,
     ),
     "O7": SlotConfig(
         slot_id="O7",
         desk_name="Summit Crest",
-        daily_loss_limit=0.024,
-        daily_profit_lock=0.160,
+        daily_loss_limit=0.042,
+        daily_profit_lock=0.700,
         max_open_positions=1,
         per_trade_equity_frac=0.185,
-        max_total_premium_frac=0.56,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.055,
-        option_tp_pct=0.85,
-        trail_arm_pct=0.26,
-        trail_giveback_pct=0.10,
+        option_sl_pct=0.065,
+        option_tp_pct=0.95,
+        trail_arm_pct=0.24,
+        trail_giveback_pct=0.085,
         max_hold_minutes=300,
-        min_hold_minutes=15,
-        max_spread_entry=0.030,
-        ratchet_arm_ret=0.048,
-        ratchet_keep_ratio=0.65,
-        ratchet_high_arm_ret=0.095,
-        ratchet_high_keep_ratio=0.78,
-        clips_per_entry=3,     # 3 compliant 18.5% clips on #1 market-aligned sector leader
+        min_hold_minutes=12,
+        max_spread_entry=0.032,
+        ratchet_arm_ret=0.150,
+        ratchet_keep_ratio=0.72,
+        ratchet_high_arm_ret=0.320,
+        ratchet_high_keep_ratio=0.82,
+        clips_per_entry=4,     # 4 compliant 18.5% clips on #1 market-aligned sector leader
+        max_daily_waves=2,
     ),
     "O8": SlotConfig(
         slot_id="O8",
         desk_name="Redwood Desk",
-        daily_loss_limit=0.022,
-        daily_profit_lock=0.150,
+        daily_loss_limit=0.042,
+        daily_profit_lock=0.650,
+        max_open_positions=1,
+        per_trade_equity_frac=0.190,
+        max_total_premium_frac=0.78,
+        allow_short_deribit=False,
+        option_sl_pct=0.060,
+        option_tp_pct=0.95,
+        trail_arm_pct=0.22,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=280,
+        min_hold_minutes=12,
+        max_spread_entry=0.028,
+        ratchet_arm_ret=0.140,
+        ratchet_keep_ratio=0.72,
+        ratchet_high_arm_ret=0.300,
+        ratchet_high_keep_ratio=0.82,
+        clips_per_entry=4,     # 4 compliant 19.0% clips (76% deployed on SPY/QQQ high-Gamma)
+        max_daily_waves=2,
+    ),
+    "O9": SlotConfig(
+        slot_id="O9",
+        desk_name="Solstice Vega",
+        daily_loss_limit=0.042,
+        daily_profit_lock=0.600,
         max_open_positions=1,
         per_trade_equity_frac=0.185,
-        max_total_premium_frac=0.56,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.055,
+        option_sl_pct=0.075,
+        option_tp_pct=0.95,
+        trail_arm_pct=0.22,
+        trail_giveback_pct=0.080,
+        max_hold_minutes=480,
+        min_hold_minutes=20,
+        max_spread_entry=0.036,
+        ratchet_arm_ret=0.130,
+        ratchet_keep_ratio=0.72,
+        ratchet_high_arm_ret=0.280,
+        ratchet_high_keep_ratio=0.82,
+        clips_per_entry=4,
+        split_mode="utc",
+        pure_deribit_utc=True,
+        max_daily_waves=2,
+    ),
+    "O10": SlotConfig(
+        slot_id="O10",
+        desk_name="Meridian Convex",
+        daily_loss_limit=0.038,
+        daily_profit_lock=0.500,
+        max_open_positions=2,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.60,
+        allow_short_deribit=True,
+        option_sl_pct=0.080,
         option_tp_pct=0.80,
-        trail_arm_pct=0.24,
-        trail_giveback_pct=0.09,
-        max_hold_minutes=280,
-        min_hold_minutes=15,
-        max_spread_entry=0.028,
-        ratchet_arm_ret=0.042,
-        ratchet_keep_ratio=0.62,
-        ratchet_high_arm_ret=0.085,
-        ratchet_high_keep_ratio=0.76,
-        clips_per_entry=3,     # 3 compliant 18.5% clips (0% DD bullet + guarantees >= 10 fills!)
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=480,
+        min_hold_minutes=20,
+        max_spread_entry=0.038,
+        ratchet_arm_ret=0.100,
+        ratchet_keep_ratio=0.70,
+        ratchet_high_arm_ret=0.240,
+        ratchet_high_keep_ratio=0.80,
+        clips_per_entry=3,
+        split_mode="utc",
+        pure_deribit_utc=True,
+        max_daily_waves=2,
     ),
 }
 
@@ -255,9 +315,18 @@ def pick_best_us_contract(
     delta_max: float,
     max_spread: float,
     prefer_shorter: bool = False,
+    prefer_high_gamma: bool = False,
 ) -> OptionQuote | None:
     """Select the tightest-spread, highest-liquidity US contract in the target Delta band."""
     scored: list[tuple[float, OptionQuote]] = []
+    high_gamma_exp_bonus = {
+        "2027-01-05": 2.4,
+        "2027-01-06": 2.1,
+        "2027-01-07": 1.8,
+        "2027-01-08": 1.5,
+        "2027-01-11": 0.9,
+        "2027-01-15": 0.2,
+    }
     for q in chain:
         if q.contract.option_type != option_type:
             continue
@@ -270,18 +339,29 @@ def pick_best_us_contract(
         if not (delta_min <= ad <= delta_max):
             continue
         target_d = 0.5 * (delta_min + delta_max)
-        # Prefer ultra-tight spread, strong open interest, clean delta match
-        dte_pen = 0.0 if prefer_shorter else (0.0 if q.contract.expiry_date == "2027-01-15" else 0.15)
-        if prefer_shorter and q.contract.expiry_date > "2027-01-15":
-            dte_pen = 0.35
         oi_bonus = min(1.0, math.log10(max(10.0, q.open_interest)) / 4.5)
-        quality = (
-            -q.spread_ratio * 40.0
-            - abs(ad - target_d) * 3.0
-            - chk.roundtrip_friction * 20.0
-            + oi_bonus * 0.6
-            - dte_pen
-        )
+        if prefer_high_gamma:
+            omega = ad * q.underlying_price / max(0.01, q.ask)
+            exp_bonus = high_gamma_exp_bonus.get(q.contract.expiry_date, -0.4)
+            quality = (
+                exp_bonus
+                + min(3.5, omega / 25.0)
+                - q.spread_ratio * 45.0
+                - chk.roundtrip_friction * 25.0
+                - abs(ad - target_d) * 2.5
+                + oi_bonus * 0.45
+            )
+        else:
+            dte_pen = 0.0 if prefer_shorter else (0.0 if q.contract.expiry_date == "2027-01-15" else 0.15)
+            if prefer_shorter and q.contract.expiry_date > "2027-01-15":
+                dte_pen = 0.35
+            quality = (
+                -q.spread_ratio * 40.0
+                - abs(ad - target_d) * 3.0
+                - chk.roundtrip_friction * 20.0
+                + oi_bonus * 0.6
+                - dte_pen
+            )
         scored.append((quality, q))
     if not scored:
         return None
@@ -296,17 +376,27 @@ def pick_best_deribit_long(
     delta_min: float,
     delta_max: float,
     max_spread: float,
-    allowed_expiries: tuple[str, ...] = ("2027-01-08", "2027-01-29"),
+    allowed_expiries: tuple[str, ...] = ("2027-01-02", "2027-01-03", "2027-01-08", "2027-01-29"),
+    prefer_high_gamma: bool = False,
+    now_utc: datetime | None = None,
 ) -> OptionQuote | None:
     """Select tight-spread, low-fee-ratio Deribit long option."""
     und = f"{coin}-USD"
+    now = now_utc or datetime.now(timezone.utc)
     scored: list[tuple[float, OptionQuote]] = []
     for q in books:
         if q.contract.underlying != und or q.contract.option_type != option_type:
             continue
         if q.contract.expiry_date not in allowed_expiries:
             continue
-        chk = validate_option_candidate(q, max_spread_ratio=min(max_spread, MAX_SPREAD_RATIO))
+        hrs_left = (q.contract.expiry_utc - now).total_seconds() / 3600.0
+        if hrs_left < 10.0:
+            continue
+        chk = validate_option_candidate(
+            q,
+            max_spread_ratio=min(max_spread, MAX_SPREAD_RATIO),
+            max_roundtrip_friction=0.068 if prefer_high_gamma else 0.065,
+        )
         if not chk.ok:
             continue
         ad = abs(q.delta)
@@ -314,13 +404,25 @@ def pick_best_deribit_long(
             continue
         target_d = 0.5 * (delta_min + delta_max)
         oi_bonus = min(0.8, math.log10(max(1.0, q.open_interest + 1.0)) / 3.0)
-        # Favor lower roundtrip friction (spread + Deribit 0.03% coin fee)
-        quality = (
-            -chk.roundtrip_friction * 45.0
-            - q.spread_ratio * 35.0
-            - abs(ad - target_d) * 2.5
-            + oi_bonus * 0.4
-        )
+        omega = ad * q.underlying_price / max(0.01, q.ask)
+        if prefer_high_gamma:
+            if omega < 12.0:
+                continue
+            eff = omega / max(0.02, chk.roundtrip_friction)
+            quality = (
+                min(4.0, eff / 200.0)
+                - chk.roundtrip_friction * 35.0
+                - q.spread_ratio * 35.0
+                - abs(ad - target_d) * 2.0
+                + oi_bonus * 0.35
+            )
+        else:
+            quality = (
+                -chk.roundtrip_friction * 45.0
+                - q.spread_ratio * 35.0
+                - abs(ad - target_d) * 2.5
+                + oi_bonus * 0.4
+            )
         scored.append((quality, q))
     if not scored:
         return None
@@ -743,13 +845,13 @@ def generate_entries(
     # Skip first 16 min (CBOE delayed OPRA chain lights up at 14:45Z!) and stop opening 30m before close
     us_entry_ok = us_open and (16 <= mins_open <= 360)
 
-    # Mandatory NYSE 252-day grid anchor for Deribit-capable slots that still have 0 US fills.
-    # Pure US-option slots (O1/O3/O6/O7/O8) naturally anchor the NYSE grid on their first real trade.
+    # Mandatory NYSE 252-day grid anchor ONLY for NYSE-anchored Deribit slots (O2/O4).
+    # Pure-Deribit UTC slots (O9/O10) MUST NEVER place any US option order!
     has_open_us = any(
         parse_contract(p.symbol) and parse_contract(p.symbol).venue == "ALPACA_OPRA"
         for p in positions if abs(p.qty) > 1e-12
     )
-    if cfg.slot_id in ("O2", "O4", "O5") and us_entry_ok and us_option_fills == 0 and not has_open_us:
+    if (not cfg.pure_deribit_utc) and cfg.slot_id in ("O2", "O4") and us_entry_ok and us_option_fills == 0 and not has_open_us:
         anchor = generate_us_grid_anchor_proposal(equities, us_chains, account)
         if anchor is not None:
             return [anchor]
@@ -796,18 +898,20 @@ def generate_entries(
             )
 
     elif cfg.slot_id == "O3":
-        # US Index & Mega-Cap Intraday Extreme Mean-Reversion Sniper
-        if us_entry_ok and mins_open >= 20:
+        # High-Gamma 2027-01-05..08 Intraday Exhaustion Reversal / Rally-Fade Sniper (4x18.5% clips)
+        if us_entry_ok and mins_open >= 25:
             for score, sym, opt_type, why in _rank_us_mean_reversion(equities):
                 if sym in open_underlyings:
                     continue
                 chain = us_chains.get(sym)
                 if not chain:
                     continue
-                q = pick_best_us_contract(chain, opt_type, 0.48, 0.62, cfg.max_spread_entry, prefer_shorter=True)
+                q = pick_best_us_contract(chain, opt_type, 0.36, 0.54, cfg.max_spread_entry, prefer_high_gamma=True)
                 if q is None:
                     continue
-                proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score, why))
+                clip_usd = account.equity * cfg.per_trade_equity_frac
+                proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, score, f"hg_rev4x_{why}", clips=cfg.clips_per_entry))
+                break
 
     elif cfg.slot_id == "O4":
         # Dedicated Deribit High-IV OTM European Cash-Settled Theta Harvester (65% underlying-notional per leg)
@@ -818,7 +922,7 @@ def generate_entries(
         )
 
     elif cfg.slot_id == "O5":
-        # High-Conviction Championship Intraday Sniper: A+ SPY+QQQ intraday from-open confluence
+        # Pure-NYSE High-Conviction Championship Intraday Sniper (100% USD cash off-hours!)
         if us_entry_ok and mins_open >= 25:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
@@ -841,72 +945,59 @@ def generate_entries(
                         chain = us_chains.get(sym)
                         if not chain:
                             continue
-                        q = pick_best_us_contract(chain, want, 0.50, 0.66, cfg.max_spread_entry)
+                        q = pick_best_us_contract(chain, want, 0.45, 0.62, cfg.max_spread_entry, prefer_high_gamma=True)
                         if q is None:
                             continue
                         proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score + 2.0, f"sniper_us_{why}"))
                         if len(proposals) >= slots_left:
                             break
-        elif not us_open:
-            btc = cryptos.get("BTC")
-            eth = cryptos.get("ETH")
-            if btc and eth:
-                sync_up = btc.ret_1h > 0.009 and eth.ret_1h > 0.009 and btc.ret_4h > 0.022 and eth.ret_4h > 0.022
-                sync_dn = btc.ret_1h < -0.009 and eth.ret_1h < -0.009 and btc.ret_4h < -0.022 and eth.ret_4h < -0.022
-                if sync_up or sync_dn:
-                    for p in _rank_deribit_breakouts(cryptos, deribit_books, cfg):
-                        if p.score >= 3.5:
-                            p.notional_usd = trade_notional
-                            p.rationale = f"sniper_{p.rationale}"
-                            proposals.append(p)
-                            break
 
     elif cfg.slot_id == "O6":
-        # QQQ/SPY Post-Chop Confirmed Index ITM Trend Rider (requires SPY+QQQ confluence after 45m!)
-        if us_entry_ok and mins_open >= 45:
+        # Early-Impulse (20m+) QQQ/SPY/IWM High-Gamma Breakout Rider (4x19% clips on 2027-01-05..08)
+        if us_entry_ok and mins_open >= 20:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
             if spy and qqq:
-                aligned_up = spy.open_change_pct >= 0.18 and qqq.open_change_pct >= 0.22 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
-                aligned_dn = spy.open_change_pct <= -0.18 and qqq.open_change_pct <= -0.22 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
+                aligned_up = spy.open_change_pct >= 0.20 and qqq.open_change_pct >= 0.22 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
+                aligned_dn = spy.open_change_pct <= -0.20 and qqq.open_change_pct <= -0.22 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
                 if aligned_up or aligned_dn:
                     want = "call" if aligned_up else "put"
                     best_idx: tuple[float, str, str, str] | None = None
-                    for sym in ("QQQ", "SPY"):
-                        r = equities[sym]
-                        if r.atr <= 0.0:
+                    for sym in ("QQQ", "SPY", "IWM"):
+                        r = equities.get(sym)
+                        if not r or r.atr <= 0.0:
                             continue
                         open_chg = r.open_change_pct
                         rng = max(1e-6, r.high - r.low)
                         rng_pos = (r.spot - r.low) / rng
                         vz = r.vwap_dist_atr
-                        if want == "call" and r.change_15m_pct >= 0.08 and rng_pos >= 0.74 and 0.35 <= vz <= 3.2:
-                            sc = open_chg * 3.0 + r.change_15m_pct * 2.0 + (1.0 if sym == "QQQ" else 0.4)
-                            cand = (sc, sym, "call", f"idx_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                        if want == "call" and r.change_15m_pct >= 0.08 and rng_pos >= 0.72 and 0.30 <= vz <= 3.5:
+                            sc = open_chg * 3.0 + r.change_15m_pct * 2.5 + (0.9 if sym == "QQQ" else 0.5)
+                            cand = (sc, sym, "call", f"hg_idx4x_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
                             if best_idx is None or sc > best_idx[0]:
                                 best_idx = cand
-                        elif want == "put" and r.change_15m_pct <= -0.08 and rng_pos <= 0.26 and -3.2 <= vz <= -0.35:
-                            sc = abs(open_chg) * 3.0 + abs(r.change_15m_pct) * 2.0 + (1.0 if sym == "QQQ" else 0.4)
-                            cand = (sc, sym, "put", f"idx_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                        elif want == "put" and r.change_15m_pct <= -0.08 and rng_pos <= 0.28 and -3.5 <= vz <= -0.30:
+                            sc = abs(open_chg) * 3.0 + abs(r.change_15m_pct) * 2.5 + (0.9 if sym == "QQQ" else 0.5)
+                            cand = (sc, sym, "put", f"hg_idx4x_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
                             if best_idx is None or sc > best_idx[0]:
                                 best_idx = cand
                     if best_idx is not None:
                         sc, sym, opt_type, why = best_idx
                         chain = us_chains.get(sym) or []
-                        q = pick_best_us_contract(chain, opt_type, 0.60, 0.74, cfg.max_spread_entry, prefer_shorter=False)
+                        q = pick_best_us_contract(chain, opt_type, 0.36, 0.54, cfg.max_spread_entry, prefer_high_gamma=True)
                         if q is not None:
                             clip_usd = account.equity * cfg.per_trade_equity_frac
                             proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, why, clips=cfg.clips_per_entry))
 
     elif cfg.slot_id == "O7":
-        # Market-Aligned Tech/Semi Single-Leader Breakout Sniper (requires QQQ+SPY direction match!)
-        if us_entry_ok and mins_open >= 35:
+        # Market-Aligned Top Tech/Semi Single-Leader High-Gamma Sniper (4x18.5% clips on 2027-01-05..08)
+        if us_entry_ok and mins_open >= 30:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
-            idx_up = bool(spy and qqq and spy.open_change_pct >= 0.10 and qqq.open_change_pct >= 0.12)
-            idx_dn = bool(spy and qqq and spy.open_change_pct <= -0.10 and qqq.open_change_pct <= -0.12)
+            idx_up = bool(spy and qqq and spy.open_change_pct >= 0.12 and qqq.open_change_pct >= 0.14)
+            idx_dn = bool(spy and qqq and spy.open_change_pct <= -0.12 and qqq.open_change_pct <= -0.14)
             leaders = _rank_us_trend_leaders(equities)
-            focus_set = {"NVDA", "TSLA", "AMD", "MU", "INTC", "AVGO", "META", "AAPL", "AMZN", "MSFT", "GOOGL"}
+            focus_set = {"QQQ", "SPY", "NVDA", "TSLA", "AMD", "MU", "AVGO", "META", "PLTR", "MSFT", "AMZN"}
             for sc, sym, opt_type, why in leaders:
                 if sym not in focus_set or sym in open_underlyings:
                     continue
@@ -915,45 +1006,157 @@ def generate_entries(
                 if opt_type == "put" and not idx_dn:
                     continue
                 r = equities[sym]
-                if abs(r.open_change_pct) < 0.75:
+                min_move = 0.25 if sym in ("QQQ", "SPY") else 0.70
+                if abs(r.open_change_pct) < min_move:
                     continue
                 chain = us_chains.get(sym) or []
-                q = pick_best_us_contract(chain, opt_type, 0.50, 0.66, cfg.max_spread_entry, prefer_shorter=False)
+                q = pick_best_us_contract(chain, opt_type, 0.36, 0.55, cfg.max_spread_entry, prefer_high_gamma=True)
                 if q is not None:
                     clip_usd = account.equity * cfg.per_trade_equity_frac
-                    proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, f"leader2x_{why}", clips=cfg.clips_per_entry))
+                    proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, f"hg_leader4x_{why}", clips=cfg.clips_per_entry))
                     break
 
     elif cfg.slot_id == "O8":
-        # Pristine Post-10:15 AM Confirmed SPY+QQQ Leader Sniper + Extreme Reversal Backup (2x18.5% clips)
-        if us_entry_ok and mins_open >= 45:
+        # Confirmed Post-32m SPY/QQQ High-Gamma Index Compounder (4x19% clips on 2027-01-05..08)
+        if us_entry_ok and mins_open >= 32:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
             if spy and qqq:
-                aligned_up = spy.open_change_pct >= 0.20 and qqq.open_change_pct >= 0.22 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
-                aligned_dn = spy.open_change_pct <= -0.20 and qqq.open_change_pct <= -0.22 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
+                aligned_up = spy.open_change_pct >= 0.18 and qqq.open_change_pct >= 0.18 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
+                aligned_dn = spy.open_change_pct <= -0.18 and qqq.open_change_pct <= -0.18 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
                 if aligned_up or aligned_dn:
                     want = "call" if aligned_up else "put"
-                    focus_set = {"NVDA", "TSLA", "AMD", "MU", "INTC", "AVGO", "META", "AAPL", "AMZN", "QQQ", "SPY"}
-                    for sc, sym, opt_type, why in _rank_us_trend_leaders(equities):
-                        if opt_type != want or sym not in focus_set or sym in open_underlyings:
+                    best_idx8: tuple[float, str, str, str] | None = None
+                    for sym in ("QQQ", "SPY"):
+                        r = equities[sym]
+                        if r.atr <= 0.0:
                             continue
+                        open_chg = r.open_change_pct
+                        rng = max(1e-6, r.high - r.low)
+                        rng_pos = (r.spot - r.low) / rng
+                        vz = r.vwap_dist_atr
+                        if want == "call" and r.change_15m_pct >= 0.06 and rng_pos >= 0.72 and 0.28 <= vz <= 3.5:
+                            sc = open_chg * 3.0 + r.change_15m_pct * 2.2 + (0.8 if sym == "QQQ" else 0.5)
+                            cand = (sc, sym, "call", f"hg_conf4x_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                            if best_idx8 is None or sc > best_idx8[0]:
+                                best_idx8 = cand
+                        elif want == "put" and r.change_15m_pct <= -0.06 and rng_pos <= 0.28 and -3.5 <= vz <= -0.28:
+                            sc = abs(open_chg) * 3.0 + abs(r.change_15m_pct) * 2.2 + (0.8 if sym == "QQQ" else 0.5)
+                            cand = (sc, sym, "put", f"hg_conf4x_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                            if best_idx8 is None or sc > best_idx8[0]:
+                                best_idx8 = cand
+                    if best_idx8 is not None:
+                        sc, sym, opt_type, why = best_idx8
                         chain = us_chains.get(sym) or []
-                        q = pick_best_us_contract(chain, want, 0.52, 0.68, cfg.max_spread_entry, prefer_shorter=False)
+                        q = pick_best_us_contract(chain, opt_type, 0.36, 0.54, cfg.max_spread_entry, prefer_high_gamma=True)
                         if q is not None:
                             clip_usd = account.equity * cfg.per_trade_equity_frac
-                            proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc + 3.0, f"confirmed2x_{why}", clips=cfg.clips_per_entry))
-                            break
-            if not proposals:
-                for sc, sym, opt_type, why in _rank_us_mean_reversion(equities):
-                    if sym not in ("SPY", "QQQ", "NVDA", "TSLA", "AMD", "META", "AAPL", "MU", "INTC"):
-                        continue
-                    chain = us_chains.get(sym) or []
-                    q = pick_best_us_contract(chain, opt_type, 0.50, 0.62, cfg.max_spread_entry, prefer_shorter=False)
-                    if q is not None:
-                        clip_usd = account.equity * cfg.per_trade_equity_frac
-                        proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc, f"rev2x_{why}", clips=cfg.clips_per_entry))
-                        break
+                            proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc + 3.0, why, clips=cfg.clips_per_entry))
+
+    elif cfg.slot_id == "O9":
+        # Pure-Deribit 24/7 UTC-Grid High-Gamma Momentum Compounder (0 US fills, T=9 UTC splits!)
+        exp_set = ("2027-01-01", "2027-01-02", "2027-01-03", "2027-01-08")
+        best_c: list[TradeProposal] = []
+        for coin, c in cryptos.items():
+            und = f"{coin}-USD"
+            if und in open_underlyings:
+                continue
+            direction: str | None = None
+            strength = 0.0
+            if c.ema_fast > c.ema_slow and c.ret_15m >= 0.0018 and c.ret_1h >= 0.0050 and c.breakout_z >= 1.10 and 52.0 <= c.rsi_15m <= 78.0:
+                direction = "call"
+                strength = c.ret_1h * 130.0 + c.ret_15m * 90.0 + c.breakout_z * 1.1
+            elif c.ema_fast < c.ema_slow and c.ret_15m <= -0.0018 and c.ret_1h <= -0.0050 and c.breakout_z <= -1.10 and 22.0 <= c.rsi_15m <= 48.0:
+                direction = "put"
+                strength = abs(c.ret_1h) * 130.0 + abs(c.ret_15m) * 90.0 + abs(c.breakout_z) * 1.1
+            if direction is None:
+                continue
+            q = pick_best_deribit_long(
+                books=deribit_books,
+                coin=coin,
+                option_type=direction,
+                delta_min=0.36,
+                delta_max=0.56,
+                max_spread=cfg.max_spread_entry,
+                allowed_expiries=exp_set,
+                prefer_high_gamma=True,
+                now_utc=now,
+            )
+            if q is None:
+                continue
+            clip_usd = account.equity * cfg.per_trade_equity_frac
+            best_c.append(
+                TradeProposal(
+                    symbol=q.contract.symbol,
+                    side="buy",
+                    notional_usd=clip_usd,
+                    unit_price=q.ask,
+                    score=strength - q.spread_ratio * 30.0,
+                    rationale=f"utc_mom4x_{coin}_{direction}_1h={c.ret_1h*100:+.2f}%_z={c.breakout_z:+.2f}",
+                    clips=cfg.clips_per_entry,
+                )
+            )
+        best_c.sort(key=lambda x: x.score, reverse=True)
+        if best_c:
+            proposals.append(best_c[0])
+
+    elif cfg.slot_id == "O10":
+        # Pure-Deribit 24/7 UTC-Grid Exhaustion Reversal + Calm-Regime Vol-Harvest Hybrid (0 US fills!)
+        exp_set = ("2027-01-01", "2027-01-02", "2027-01-03", "2027-01-08")
+        rev_cands: list[TradeProposal] = []
+        for coin, c in cryptos.items():
+            und = f"{coin}-USD"
+            if und in open_underlyings:
+                continue
+            direction: str | None = None
+            strength = 0.0
+            # Overextended up + first 15m turn down -> Buy Put
+            if c.breakout_z >= 1.75 and c.rsi_15m >= 68.0 and c.ret_15m <= -0.0012:
+                direction = "put"
+                strength = c.breakout_z * 1.5 + abs(c.ret_15m) * 140.0
+            # Overextended down + first 15m turn up -> Buy Call
+            elif c.breakout_z <= -1.75 and c.rsi_15m <= 32.0 and c.ret_15m >= 0.0012:
+                direction = "call"
+                strength = abs(c.breakout_z) * 1.5 + abs(c.ret_15m) * 140.0
+            if direction is None:
+                continue
+            q = pick_best_deribit_long(
+                books=deribit_books,
+                coin=coin,
+                option_type=direction,
+                delta_min=0.38,
+                delta_max=0.54,
+                max_spread=cfg.max_spread_entry,
+                allowed_expiries=exp_set,
+                prefer_high_gamma=True,
+                now_utc=now,
+            )
+            if q is None:
+                continue
+            clip_usd = account.equity * cfg.per_trade_equity_frac
+            rev_cands.append(
+                TradeProposal(
+                    symbol=q.contract.symbol,
+                    side="buy",
+                    notional_usd=clip_usd,
+                    unit_price=q.ask,
+                    score=strength,
+                    rationale=f"utc_rev3x_{coin}_{direction}_z={c.breakout_z:+.2f}_15m={c.ret_15m*100:+.2f}%",
+                    clips=cfg.clips_per_entry,
+                )
+            )
+        rev_cands.sort(key=lambda x: x.score, reverse=True)
+        if rev_cands:
+            proposals.append(rev_cands[0])
+        elif open_count == 0:
+            # Calm low-RV fallback: 80% underlying-notional short OTM Theta on BTC/ETH
+            calm_cryptos = {k: v for k, v in cryptos.items() if abs(v.ret_1h) < 0.0045}
+            if calm_cryptos:
+                proposals.extend(
+                    _build_notional_sized_short_theta_proposals(
+                        calm_cryptos, deribit_books, account, open_underlyings, now, cfg.max_spread_entry, und_notional_frac=0.80
+                    )
+                )
 
     proposals.sort(key=lambda x: x.score, reverse=True)
     return proposals[:slots_left]

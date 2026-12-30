@@ -406,7 +406,7 @@ def _load_cboe_raw_cached(sym: str, ttl_sec: float = 480.0, max_stale_sec: float
 def fetch_cboe_us_chain(
     underlying: str,
     live_spot: float,
-    min_expiry: str = "2027-01-08",
+    min_expiry: str = "2027-01-05",
     max_expiry: str = "2027-01-29",
 ) -> list[OptionQuote]:
     """Fetch CBOE option chain and re-price live to CNBC real-time spot via BSM."""
