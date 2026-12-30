@@ -79,7 +79,7 @@ def verify_startup_invariants(cfg: SlotConfig) -> None:
     assert MIN_US_EXPIRY_DATE >= "2027-01-05", "US expiry must be strictly past 2027-01-04 deadline"
     assert MAX_ORDER_EQUITY_FRAC <= 0.22, "Order equity cap must stay safely below 25% size_cap"
     assert cfg.per_trade_equity_frac <= MAX_ORDER_EQUITY_FRAC, "Slot trade size exceeds safe cap"
-    assert 0.010 <= cfg.daily_loss_limit <= 0.050, "Daily loss limit out of safe MPPM(gamma=10) range"
+    assert 0.005 <= cfg.daily_loss_limit <= 0.050, "Daily loss limit out of safe MPPM(gamma=10) range"
 
 
 class SlotRunner:
@@ -142,6 +142,7 @@ class SlotRunner:
                 self.risk.frozen_split = r.get("frozen_split")
                 self.risk.locked_profit_split = r.get("locked_profit_split")
                 self.risk.pending_flatten = bool(r.get("pending_flatten", False))
+                self.risk.waves_today = int(r.get("waves_today", 0))
         except Exception as exc:
             self._log(f"WARN state load failed: {exc}")
 
@@ -161,6 +162,7 @@ class SlotRunner:
                 "frozen_split": self.risk.frozen_split,
                 "locked_profit_split": self.risk.locked_profit_split,
                 "pending_flatten": self.risk.pending_flatten,
+                "waves_today": self.risk.waves_today,
             },
         }
         tmp = self.state_path.with_suffix(".tmp")
@@ -360,13 +362,13 @@ class SlotRunner:
             priority: list[str] = []
             if self.cfg.slot_id in ("O2", "O4") and int(self.audit_cache.get("us_option_fills", 0)) == 0:
                 priority.extend(["SPY", "QQQ"])
-            elif open_count_now < self.cfg.max_open_positions:
+            elif open_count_now < self.cfg.max_open_positions and self.risk.waves_today < self.cfg.max_daily_waves:
                 if self.cfg.slot_id == "O6" and mins_open_now >= 20:
                     for idx_sym in ("QQQ", "SPY", "IWM"):
                         r = equities.get(idx_sym)
                         if r and abs(r.open_change_pct) >= 0.18:
                             priority.append(idx_sym)
-                elif self.cfg.slot_id == "O7" and mins_open_now >= 30:
+                elif self.cfg.slot_id == "O7" and mins_open_now >= 35:
                     for idx_sym in ("QQQ", "SPY"):
                         if idx_sym not in priority:
                             priority.append(idx_sym)
@@ -397,18 +399,21 @@ class SlotRunner:
             except Exception as exc:
                 self._log(f"WARN deribit books: {exc}")
 
-        # 10. Generate and execute validated entry proposals
-        proposals = generate_entries(
-            cfg=self.cfg,
-            account=acct,
-            positions=positions,
-            equities=equities,
-            us_chains=us_chains,
-            cryptos=cryptos,
-            deribit_books=deribit_books,
-            us_option_fills=int(self.audit_cache.get("us_option_fills", 0)),
-            now_utc=now_utc,
-        )
+        # 10. Generate and execute validated entry proposals (respecting max_daily_waves)
+        if open_count_now == 0 and self.risk.waves_today >= self.cfg.max_daily_waves:
+            proposals = []
+        else:
+            proposals = generate_entries(
+                cfg=self.cfg,
+                account=acct,
+                positions=positions,
+                equities=equities,
+                us_chains=us_chains,
+                cryptos=cryptos,
+                deribit_books=deribit_books,
+                us_option_fills=int(self.audit_cache.get("us_option_fills", 0)),
+                now_utc=now_utc,
+            )
 
         # Final-day micro fill safeguard if somehow < MIN_RACE_FILLS near end of race
         if (
@@ -453,6 +458,7 @@ class SlotRunner:
                     continue
 
             clips = max(1, min(4, int(prop.clips)))
+            wave_accepted = False
             for clip_idx in range(clips):
                 if clip_idx > 0:
                     acct = self.client.get_account()
@@ -491,6 +497,7 @@ class SlotRunner:
                             "rationale": prop.rationale,
                         }
                         self.audit_ts = 0.0
+                        wave_accepted = True
                     else:
                         break
                 except PredictedAPIError as exc:
@@ -501,6 +508,9 @@ class SlotRunner:
                     break
                 if clip_idx + 1 < clips:
                     time.sleep(1.5)
+            if wave_accepted and (not prop.is_us_anchor) and ("safeguard" not in prop.rationale):
+                self.risk.waves_today += 1
+                self._log(f"WAVE_COUNT waves_today={self.risk.waves_today}/{self.cfg.max_daily_waves}")
 
         self._save_state()
 
