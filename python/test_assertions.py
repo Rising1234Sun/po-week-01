@@ -191,13 +191,38 @@ def test_calendar_bsm_and_mppm() -> None:
     hit2, why2 = drs.ratchet_triggered(102_900.0, arm_ret=0.04, keep_ratio=0.60, high_arm_ret=0.08, high_keep_ratio=0.75)
     assert hit2 and "ratchet_peak=+5.00%" in why2, f"Expected ratchet lock at +2.9%, got {hit2} {why2}"
 
-    # Verify UTC split mode rolls cleanly across 00:00 UTC (Pure-Deribit O9/O10 grid)
-    drs_utc = DailyRiskState("2026-12-31", 100_000.0, 105_000.0, frozen_split="2026-12-31", split_mode="utc")
+    # Verify UTC split mode & waves_today reset cleanly across 00:00 UTC (Pure-Deribit O9/O10 grid)
+    drs_utc = DailyRiskState("2026-12-31", 100_000.0, 105_000.0, frozen_split="2026-12-31", split_mode="utc", waves_today=1)
     drs_utc.update_split(datetime(2026, 12, 31, 23, 55, tzinfo=timezone.utc), 104_500.0)
-    assert drs_utc.split_day == "2026-12-31" and drs_utc.is_halted_for_today() is True
+    assert drs_utc.split_day == "2026-12-31" and drs_utc.is_halted_for_today() is True and drs_utc.waves_today == 1
     drs_utc.update_split(datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc), 104_500.0)
-    assert drs_utc.split_day == "2027-01-01" and drs_utc.is_halted_for_today() is False
+    assert drs_utc.split_day == "2027-01-01" and drs_utc.is_halted_for_today() is False and drs_utc.waves_today == 0
     assert drs_utc.split_open_equity == 104_500.0 and drs_utc.split_peak_equity == 104_500.0
+
+    # Verify v8 Barbell Floor & Anti-Whipsaw invariants
+    assert SLOT_CONFIGS["O7"].daily_loss_limit <= 0.008, "O7 must remain ironclad profit floor"
+    assert SLOT_CONFIGS["O7"].clips_per_entry == 1 and SLOT_CONFIGS["O7"].per_trade_equity_frac <= 0.13
+    for hg_sid in ("O3", "O6", "O8", "O9", "O10"):
+        assert SLOT_CONFIGS[hg_sid].option_sl_pct >= 0.12, f"{hg_sid} option_sl_pct too tight for spreads"
+    assert SLOT_CONFIGS["O10"].allow_short_deribit is False, "O10 must be pure long convexity"
+
+    # Verify evaluate_exits unwinds legacy short on O10 & enforces 3-min spread-noise buffer on O6
+    now_t = datetime(2026, 12, 31, 16, 0, tzinfo=timezone.utc)
+    p_short_o10 = PositionSnapshot("ETH_USDC-8JAN27-1500-P", "option", "DERIBIT", -50.0, "-50.0", 27.0, 1350.0, 27.5, -1375.0, -25.0, "2026-12-30T23:19:00Z", "cash")
+    ex_o10 = evaluate_exits(SLOT_CONFIGS["O10"], [p_short_o10], {}, {}, {}, now_t)
+    assert len(ex_o10) == 1 and ex_o10[0].reason == "unwind_legacy_short_for_long_convexity"
+
+    p_o6_noise = PositionSnapshot("SPY270105C00735000", "option", "ALPACA_OPRA", 20.0, "20", 8.00, 16000.0, 7.36, 14720.0, -1280.0, "2026-12-31T15:59:00Z", "physical")
+    ex_o6_1m = evaluate_exits(SLOT_CONFIGS["O6"], [p_o6_noise], {"SPY270105C00735000": {"opened_ts": now_t.timestamp() - 60.0, "peak_pnl_pct": 0.0}}, {}, {}, now_t)
+    assert len(ex_o6_1m) == 0, "1-min -8% noise must NOT false-stop 14% SL option"
+
+    p_o6_crash = PositionSnapshot("SPY270105C00735000", "option", "ALPACA_OPRA", 20.0, "20", 8.00, 16000.0, 6.32, 12640.0, -3360.0, "2026-12-31T15:59:00Z", "physical")
+    ex_o6_crash = evaluate_exits(SLOT_CONFIGS["O6"], [p_o6_crash], {"SPY270105C00735000": {"opened_ts": now_t.timestamp() - 60.0, "peak_pnl_pct": 0.0}}, {}, {}, now_t)
+    assert len(ex_o6_crash) == 1 and ex_o6_crash[0].reason.startswith("option_stop_loss_")
+
+    p_o6_5m = PositionSnapshot("SPY270105C00735000", "option", "ALPACA_OPRA", 20.0, "20", 8.00, 16000.0, 6.84, 13680.0, -2320.0, "2026-12-31T15:55:00Z", "physical")
+    ex_o6_5m = evaluate_exits(SLOT_CONFIGS["O6"], [p_o6_5m], {"SPY270105C00735000": {"opened_ts": now_t.timestamp() - 300.0, "peak_pnl_pct": 0.0}}, {}, {}, now_t)
+    assert len(ex_o6_5m) == 1 and ex_o6_5m[0].reason.startswith("option_stop_loss_")
 
     # Verify all 10 slots meet startup invariants
     from bot import verify_startup_invariants
