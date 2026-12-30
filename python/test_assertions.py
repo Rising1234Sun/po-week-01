@@ -54,7 +54,7 @@ def test_spread_price_and_expiry_invariants() -> None:
     assert q_wide.spread_ratio > MAX_SPREAD_RATIO
     assert not validate_option_candidate(q_wide).ok, "Wide spread (>4.5%) must fail"
 
-    # 2. Tight US option <= 4.5%, bid >= $2.00, expiry >= 2027-01-08 MUST pass
+    # 2. Tight US option <= 4.5%, bid >= $2.00, expiry >= 2027-01-05 MUST pass
     q_good = OptionQuote(c_spy, 8.40, 8.52, 50, 50, 0.12, 0.52, 0.02, -0.10, 0.6, 740.0, 5000, 100, 5.0)
     assert validate_option_candidate(q_good).ok, "Good tight US option must pass"
 
@@ -66,7 +66,18 @@ def test_spread_price_and_expiry_invariants() -> None:
     c_0dte = parse_contract("SPY261231C00740000")
     assert c_0dte is not None
     q_0dte = OptionQuote(c_0dte, 4.00, 4.05, 50, 50, 0.12, 0.50, 0.05, -0.25, 0.2, 740.0, 5000, 100, 5.0)
-    assert not validate_option_candidate(q_0dte).ok, "Race-window US expiry must fail"
+    assert not validate_option_candidate(q_0dte).ok, "Race-window US expiry 2026-12-31 must fail"
+
+    c_final_day = parse_contract("SPY270104C00735000")
+    assert c_final_day is not None
+    q_final_day = OptionQuote(c_final_day, 5.20, 5.30, 50, 50, 0.12, 0.52, 0.05, -0.25, 0.2, 735.0, 5000, 100, 5.0)
+    assert not validate_option_candidate(q_final_day).ok, "Race-deadline day US expiry 2027-01-04 must fail"
+
+    # Post-deadline high-Gamma US option (2027-01-05 >= MIN_US_EXPIRY_DATE) MUST pass
+    c_post = parse_contract("SPY270105C00735000")
+    assert c_post is not None
+    q_post = OptionQuote(c_post, 7.68, 7.81, 50, 50, 0.12, 0.52, 0.04, -0.20, 0.25, 735.0, 5000, 100, 5.0)
+    assert validate_option_candidate(q_post).ok, "Post-deadline 2027-01-05 tight US option must pass"
 
     # 5. Shorting US American option MUST be rejected
     assert not validate_option_candidate(q_good, allow_short=True).ok, "Short US physical option must fail"
@@ -180,9 +191,17 @@ def test_calendar_bsm_and_mppm() -> None:
     hit2, why2 = drs.ratchet_triggered(102_900.0, arm_ret=0.04, keep_ratio=0.60, high_arm_ret=0.08, high_keep_ratio=0.75)
     assert hit2 and "ratchet_peak=+5.00%" in why2, f"Expected ratchet lock at +2.9%, got {hit2} {why2}"
 
-    # Verify all 8 slots meet startup invariants
+    # Verify UTC split mode rolls cleanly across 00:00 UTC (Pure-Deribit O9/O10 grid)
+    drs_utc = DailyRiskState("2026-12-31", 100_000.0, 105_000.0, frozen_split="2026-12-31", split_mode="utc")
+    drs_utc.update_split(datetime(2026, 12, 31, 23, 55, tzinfo=timezone.utc), 104_500.0)
+    assert drs_utc.split_day == "2026-12-31" and drs_utc.is_halted_for_today() is True
+    drs_utc.update_split(datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc), 104_500.0)
+    assert drs_utc.split_day == "2027-01-01" and drs_utc.is_halted_for_today() is False
+    assert drs_utc.split_open_equity == 104_500.0 and drs_utc.split_peak_equity == 104_500.0
+
+    # Verify all 10 slots meet startup invariants
     from bot import verify_startup_invariants
-    assert len(SLOT_CONFIGS) == 8
+    assert len(SLOT_CONFIGS) == 10
     for sid, cfg in SLOT_CONFIGS.items():
         verify_startup_invariants(cfg)
 
