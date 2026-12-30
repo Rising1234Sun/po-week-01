@@ -380,9 +380,9 @@ class DailyRiskState:
         # If we already beat #1 by a wide margin, tighten daily lock to preserve lead!
         if cum_ret > max(0.025, (bench.top1_pnl / 100_000.0) * 1.15):
             return min(target, 0.022)
-        # If behind #1 in later days, allow winners to run slightly further before locking
+        # If behind #1 in later days, allow winners to run at least as high as target (never cap target down!)
         if rem_days <= 2 and cum_ret < (bench.top1_pnl / 100_000.0):
-            return min(0.065, max(target, lead_per_day * 1.25))
+            return max(target, min(0.085, lead_per_day * 1.25))
         return target
 
 
