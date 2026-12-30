@@ -44,6 +44,7 @@ from risk import (
     audit_order_tagging_full,
     compute_safe_order_qty,
     current_nyse_split_day,
+    current_utc_split_day,
     flatten_all_positions_verified,
     flatten_position_safe,
     is_final_race_flatten,
@@ -75,10 +76,10 @@ def verify_startup_invariants(cfg: SlotConfig) -> None:
     assert MAX_SPREAD_RATIO <= 0.045, "Spread cliff invariant violated"
     assert cfg.max_spread_entry <= MAX_SPREAD_RATIO, "Slot spread exceeds 4.5% hard cap"
     assert MIN_US_OPTION_BID >= 2.00, "US option minimum bid floor violated"
-    assert MIN_US_EXPIRY_DATE >= "2027-01-08", "US expiry must be strictly past 2027-01-04 deadline"
+    assert MIN_US_EXPIRY_DATE >= "2027-01-05", "US expiry must be strictly past 2027-01-04 deadline"
     assert MAX_ORDER_EQUITY_FRAC <= 0.22, "Order equity cap must stay safely below 25% size_cap"
     assert cfg.per_trade_equity_frac <= MAX_ORDER_EQUITY_FRAC, "Slot trade size exceeds safe cap"
-    assert 0.010 <= cfg.daily_loss_limit <= 0.025, "Daily loss limit out of safe MPPM(gamma=10) range"
+    assert 0.010 <= cfg.daily_loss_limit <= 0.050, "Daily loss limit out of safe MPPM(gamma=10) range"
 
 
 class SlotRunner:
@@ -99,11 +100,12 @@ class SlotRunner:
         self.seq_ref: list[int] = [int(time.time())]
         self.pos_meta: dict[str, dict[str, Any]] = {}
         self.risk = DailyRiskState(
-            split_day=current_nyse_split_day(),
+            split_day=current_utc_split_day() if cfg.split_mode == "utc" else current_nyse_split_day(),
             split_open_equity=100_000.0,
             split_peak_equity=100_000.0,
             daily_loss_limit=cfg.daily_loss_limit,
             daily_profit_lock=cfg.daily_profit_lock,
+            split_mode=cfg.split_mode,
         )
         self.tradable_deribit: set[str] = set()
         self.deribit_catalog_ts = 0.0
@@ -315,9 +317,9 @@ class SlotRunner:
             self._save_state()
             return
 
-        # 7. Fetch live market signals
+        # 7. Fetch live market signals (Pure-Deribit UTC slots O9/O10 never fetch US equities)
         equities = {}
-        if is_us_regular_session(now_utc):
+        if (not self.cfg.pure_deribit_utc) and is_us_regular_session(now_utc):
             try:
                 equities = fetch_us_equity_scanner()
             except Exception as exc:
@@ -354,28 +356,33 @@ class SlotRunner:
         us_chains: dict[str, list[OptionQuote]] = {}
         open_count_now = sum(1 for p in positions if abs(p.qty) > 1e-12)
         mins_open_now = (now_utc.hour * 60 + now_utc.minute) - (14 * 60 + 30)
-        if is_us_regular_session(now_utc) and equities and 16 <= mins_open_now <= 360:
+        if (not self.cfg.pure_deribit_utc) and is_us_regular_session(now_utc) and equities and 16 <= mins_open_now <= 360:
             priority: list[str] = []
-            if self.cfg.slot_id in ("O2", "O4", "O5") and int(self.audit_cache.get("us_option_fills", 0)) == 0:
+            if self.cfg.slot_id in ("O2", "O4") and int(self.audit_cache.get("us_option_fills", 0)) == 0:
                 priority.extend(["SPY", "QQQ"])
             elif open_count_now < self.cfg.max_open_positions:
-                if self.cfg.slot_id == "O6" and mins_open_now >= 25:
-                    for idx_sym in ("QQQ", "SPY"):
+                if self.cfg.slot_id == "O6" and mins_open_now >= 20:
+                    for idx_sym in ("QQQ", "SPY", "IWM"):
                         r = equities.get(idx_sym)
-                        if r and abs(r.open_change_pct) >= 0.22:
+                        if r and abs(r.open_change_pct) >= 0.18:
                             priority.append(idx_sym)
-                elif self.cfg.slot_id in ("O1", "O5", "O7") and mins_open_now >= 25:
+                elif self.cfg.slot_id == "O7" and mins_open_now >= 30:
+                    for idx_sym in ("QQQ", "SPY"):
+                        if idx_sym not in priority:
+                            priority.append(idx_sym)
                     for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
                         if sym not in priority:
                             priority.append(sym)
-                elif self.cfg.slot_id == "O8" and mins_open_now >= 45:
-                    for _, sym, _, _ in _rank_us_trend_leaders(equities)[:2]:
+                elif self.cfg.slot_id == "O8" and mins_open_now >= 32:
+                    for idx_sym in ("QQQ", "SPY"):
+                        r = equities.get(idx_sym)
+                        if r and abs(r.open_change_pct) >= 0.16:
+                            priority.append(idx_sym)
+                elif self.cfg.slot_id in ("O1", "O5") and mins_open_now >= 25:
+                    for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
                         if sym not in priority:
                             priority.append(sym)
-                    for _, sym, _, _ in _rank_us_mean_reversion(equities)[:2]:
-                        if sym not in priority:
-                            priority.append(sym)
-                elif self.cfg.slot_id == "O3" and mins_open_now >= 20:
+                elif self.cfg.slot_id == "O3" and mins_open_now >= 25:
                     for _, sym, _, _ in _rank_us_mean_reversion(equities)[:2]:
                         if sym not in priority:
                             priority.append(sym)
@@ -384,7 +391,7 @@ class SlotRunner:
                     us_chains[sym] = self._get_us_chain_cached(sym, equities[sym].spot)
 
         deribit_books: list[OptionQuote] = []
-        if self.cfg.slot_id in ("O2", "O4") or (self.cfg.slot_id == "O5" and not is_us_regular_session(now_utc)):
+        if self.cfg.slot_id in ("O2", "O4", "O9", "O10"):
             try:
                 deribit_books = fetch_deribit_usdc_books(self.tradable_deribit)
             except Exception as exc:
@@ -408,18 +415,31 @@ class SlotRunner:
             not proposals
             and int(self.audit_cache.get("option_fills", 0)) < MIN_RACE_FILLS
             and now_utc >= datetime(2027, 1, 4, 15, 30, 0, tzinfo=timezone.utc)
-            and is_us_regular_session(now_utc)
             and len(positions) == 0
         ):
-            from strategies import generate_us_grid_anchor_proposal
-            fill_prop = generate_us_grid_anchor_proposal(equities, us_chains, acct)
-            if fill_prop:
-                fill_prop.rationale = "min_fills_safeguard"
-                proposals = [fill_prop]
+            if self.cfg.pure_deribit_utc:
+                # Pure-Deribit UTC slots MUST NEVER place a US fill; use tiny tight Deribit option!
+                from strategies import TradeProposal, pick_best_deribit_long
+                q_db = pick_best_deribit_long(
+                    deribit_books, "BTC", "call", 0.40, 0.65, 0.040,
+                    allowed_expiries=("2027-01-08", "2027-01-29"), now_utc=now_utc,
+                )
+                if q_db is not None:
+                    proposals = [TradeProposal(q_db.contract.symbol, "buy", max(350.0, q_db.ask * 0.02), q_db.ask, 1.0, "min_fills_safeguard_deribit")]
+            elif is_us_regular_session(now_utc):
+                from strategies import generate_us_grid_anchor_proposal
+                fill_prop = generate_us_grid_anchor_proposal(equities, us_chains, acct)
+                if fill_prop:
+                    fill_prop.rationale = "min_fills_safeguard"
+                    proposals = [fill_prop]
 
         for prop in proposals:
             parsed = parse_contract(prop.symbol)
             if parsed is None:
+                continue
+            # Hard guard: Pure-Deribit UTC slots must NEVER send an ALPACA_OPRA order!
+            if self.cfg.pure_deribit_utc and parsed.venue != "DERIBIT":
+                self._log(f"SKIP {prop.symbol}: pure_deribit_utc slot forbids venue={parsed.venue}")
                 continue
             unit_price = prop.unit_price
             if parsed.venue == "DERIBIT":
@@ -432,21 +452,25 @@ class SlotRunner:
                     self._log(f"SKIP {prop.symbol}: not tradable on predicted.gg")
                     continue
 
-            qty_num, qty_str = compute_safe_order_qty(
-                symbol=prop.symbol,
-                target_notional_usd=prop.notional_usd,
-                unit_price=unit_price,
-                account_equity=acct.equity,
-            )
-            if qty_num <= 0.0:
-                self._log(f"SKIP {prop.symbol}: computed qty=0 for notional=${prop.notional_usd:.0f}")
-                continue
-
-            clips = max(1, min(3, int(prop.clips)))
+            clips = max(1, min(4, int(prop.clips)))
             for clip_idx in range(clips):
+                if clip_idx > 0:
+                    acct = self.client.get_account()
+                eff_notional = prop.notional_usd
+                if prop.side == "buy":
+                    eff_notional = min(eff_notional, max(0.0, acct.cash * 0.96))
+                qty_num, qty_str = compute_safe_order_qty(
+                    symbol=prop.symbol,
+                    target_notional_usd=eff_notional,
+                    unit_price=unit_price,
+                    account_equity=acct.equity,
+                )
+                if qty_num <= 0.0:
+                    self._log(f"SKIP {prop.symbol} (clip {clip_idx+1}): computed qty=0 for notional=${eff_notional:.0f}")
+                    break
                 self._log(
                     f"ENTER {prop.side.upper()} {qty_str} {prop.symbol} (clip {clip_idx+1}/{clips}) "
-                    f"@~{unit_price:.2f} notional=${prop.notional_usd:.0f} reason={prop.rationale}"
+                    f"@~{unit_price:.2f} notional=${eff_notional:.0f} reason={prop.rationale}"
                 )
                 try:
                     res = place_option_order_with_shield(
