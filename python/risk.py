@@ -323,6 +323,7 @@ class DailyRiskState:
     daily_loss_limit: float = 0.015
     daily_profit_lock: float = 0.035
     split_mode: str = "nyse"
+    waves_today: int = 0
 
     def update_split(self, now_utc: datetime, equity: float) -> None:
         day = current_utc_split_day(now_utc) if self.split_mode == "utc" else current_nyse_split_day(now_utc)
@@ -332,6 +333,7 @@ class DailyRiskState:
             self.split_peak_equity = equity
             self.frozen_split = None
             self.locked_profit_split = None
+            self.waves_today = 0
         else:
             if equity > self.split_peak_equity:
                 self.split_peak_equity = equity
