@@ -234,6 +234,11 @@ def test_calendar_bsm_and_mppm() -> None:
     props_o10 = generate_entries(SLOT_CONFIGS["O10"], acct_t, [], {}, {}, {"ETH": csig_sqz}, [q_eth], 0, now_utc=now_t)
     assert len(props_o10) == 1 and props_o10[0].symbol == "ETH_USDC-3JAN27-1600-C" and props_o10[0].clips == 3
 
+    # Verify cash-banked-after-armed-peak guard locks winning day (e.g. O9 +10.23% after +11.93% peak)
+    drs_o9 = DailyRiskState("2026-12-31", 100_771.23, 112_789.63, split_mode="utc")
+    assert drs_o9.daily_return >= SLOT_CONFIGS["O9"].ratchet_arm_ret
+    assert drs_o9.current_daily_return(111_084.34) >= SLOT_CONFIGS["O9"].ratchet_arm_ret * 0.70
+
     # Verify all 10 slots meet startup invariants
     from bot import verify_startup_invariants
     assert len(SLOT_CONFIGS) == 10
