@@ -293,7 +293,7 @@ class SlotRunner:
             self._save_state()
             return
 
-        # 5. Daily Profit Lock OR Intraday Equity Profit Ratchet: bank winning days into USD cash!
+        # 5. Daily Profit Lock OR Intraday Equity Profit Ratchet OR Cash-Banked-After-Armed-Peak
         ratchet_hit, ratchet_why = self.risk.ratchet_triggered(
             acct.equity,
             arm_ret=self.cfg.ratchet_arm_ret,
@@ -301,8 +301,18 @@ class SlotRunner:
             high_arm_ret=self.cfg.ratchet_high_arm_ret,
             high_keep_ratio=self.cfg.ratchet_high_keep_ratio,
         )
-        if day_ret >= eff_lock or ratchet_hit:
-            why_lock = ratchet_why if ratchet_hit else f"hard_lock_{day_ret*100:+.2f}%>=+{eff_lock*100:.2f}%"
+        cash_banked_after_peak = (
+            (not open_syms)
+            and (self.risk.daily_return >= self.cfg.ratchet_arm_ret)
+            and (day_ret >= self.cfg.ratchet_arm_ret * 0.70)
+        )
+        if day_ret >= eff_lock or ratchet_hit or cash_banked_after_peak:
+            if ratchet_hit:
+                why_lock = ratchet_why
+            elif cash_banked_after_peak:
+                why_lock = f"cash_banked_after_peak={self.risk.daily_return*100:+.2f}%_now={day_ret*100:+.2f}%"
+            else:
+                why_lock = f"hard_lock_{day_ret*100:+.2f}%>=+{eff_lock*100:.2f}%"
             self._log(f"PROFIT_LOCK_TRIGGERED ({why_lock}): banking to USD cash")
             all_flat, sent = flatten_all_positions_verified(self.client, self.commit8, self.seq_ref)
             self.risk.locked_profit_split = self.risk.split_day
@@ -353,6 +363,11 @@ class SlotRunner:
             time.sleep(1.2)
             acct = self.client.get_account()
             positions = self.client.get_positions()
+            if (
+                any(not self.pos_meta.get(ex.symbol, {}).get("is_us_anchor", False) for ex in exits)
+                and sum(1 for p in positions if abs(p.qty) > 1e-12) == 0
+            ):
+                self.risk.waves_today = max(self.risk.waves_today, 1)
 
         # 9. Signal-first lazy CBOE chain fetching: ZERO wasted downloads when flat-wait or full!
         us_chains: dict[str, list[OptionQuote]] = {}
