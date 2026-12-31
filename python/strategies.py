@@ -1134,14 +1134,14 @@ def generate_entries(
                 tag = "utc_rev3x"
             # (b) Vol-squeeze 15m impulse breakout (catches fast crypto expansions earlier than O9)
             elif (
-                c.rv_24h <= 0.68
+                c.rv_24h_ann <= 0.68
                 and abs(c.ret_15m) >= 0.0032
                 and (c.ret_15m * c.ret_1h) > 0.0
                 and abs(c.breakout_z) >= 0.85
                 and 35.0 <= c.rsi_15m <= 76.0
             ):
                 direction = "call" if c.ret_15m > 0.0 else "put"
-                strength = abs(c.ret_15m) * 180.0 + abs(c.breakout_z) * 1.2 + (0.68 - c.rv_24h) * 2.0
+                strength = abs(c.ret_15m) * 180.0 + abs(c.breakout_z) * 1.2 + (0.68 - c.rv_24h_ann) * 2.0
                 tag = "utc_sqz3x"
             if direction is None:
                 continue
@@ -1166,7 +1166,7 @@ def generate_entries(
                     notional_usd=clip_usd,
                     unit_price=q.ask,
                     score=strength - q.spread_ratio * 25.0,
-                    rationale=f"{tag}_{coin}_{direction}_z={c.breakout_z:+.2f}_15m={c.ret_15m*100:+.2f}%_rv={c.rv_24h*100:.0f}%",
+                    rationale=f"{tag}_{coin}_{direction}_z={c.breakout_z:+.2f}_15m={c.ret_15m*100:+.2f}%_rv={c.rv_24h_ann*100:.0f}%",
                     clips=cfg.clips_per_entry,
                 )
             )
