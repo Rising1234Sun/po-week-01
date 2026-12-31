@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import math
+import random
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -116,9 +117,9 @@ class PredictedClient:
                     if exc.code == 429:
                         ra = err.details.get("retry_after_seconds") or exc.headers.get("Retry-After")
                         try:
-                            wait_s = max(wait_s, min(20.0, float(ra) + 0.6))
+                            wait_s = max(1.0, min(15.0, float(ra) + random.uniform(0.15, 1.15)))
                         except (TypeError, ValueError):
-                            wait_s = max(wait_s, 6.0)
+                            wait_s = max(wait_s, 6.0 + random.uniform(0.2, 1.5))
                     time.sleep(wait_s)
                     last_exc = err
                     continue
@@ -255,7 +256,7 @@ class PredictedClient:
         }
         if limit_price is not None:
             payload["limit_price"] = limit_price
-        return self.request("POST", "/v1/orders", payload=payload, retries=3)
+        return self.request("POST", "/v1/orders", payload=payload, retries=12)
 
     def cancel_order(self, order_id: str) -> dict[str, Any]:
         return self.request("DELETE", f"/v1/orders/{order_id}", retries=2)
