@@ -607,7 +607,7 @@ def fetch_leaderboard_benchmark(
     slug: str = "predicted-options-all-week-01",
 ) -> LeaderboardBenchmark:
     """Fetch live #1, #3, #10, #25 MPPM(gamma=10) lines from make.fun."""
-    doc = _http_json(f"https://make.fun/api/competitions/{slug}/leaderboard", timeout=15.0)
+    doc = _http_json(f"https://make.fun/api/competitions/{slug}/leaderboard?limit=40", timeout=15.0)
     entries = doc.get("entries", [])
     valid = [e for e in entries if (e.get("values") or {}).get("valid") == 1]
 
