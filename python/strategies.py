@@ -64,23 +64,25 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O1": SlotConfig(
         slot_id="O1",
         desk_name="Alderbrook Capital",
-        daily_loss_limit=0.016,
-        daily_profit_lock=0.055,
-        max_open_positions=2,
-        per_trade_equity_frac=0.11,
-        max_total_premium_frac=0.22,
+        daily_loss_limit=0.045,
+        daily_profit_lock=0.550,
+        max_open_positions=1,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.14,
-        option_tp_pct=0.65,
+        option_sl_pct=0.145,
+        option_tp_pct=0.95,
         trail_arm_pct=0.20,
-        trail_giveback_pct=0.09,
-        max_hold_minutes=340,
-        min_hold_minutes=18,
-        max_spread_entry=0.035,
-        ratchet_arm_ret=0.022,
-        ratchet_keep_ratio=0.60,
-        ratchet_high_arm_ret=0.042,
-        ratchet_high_keep_ratio=0.75,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=210,
+        min_hold_minutes=12,
+        max_spread_entry=0.028,
+        ratchet_arm_ret=0.120,
+        ratchet_keep_ratio=0.74,
+        ratchet_high_arm_ret=0.250,
+        ratchet_high_keep_ratio=0.83,
+        clips_per_entry=4,
+        max_daily_waves=1,
     ),
     "O2": SlotConfig(
         slot_id="O2",
@@ -106,24 +108,24 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O3": SlotConfig(
         slot_id="O3",
         desk_name="Northwind Desk",
-        daily_loss_limit=0.045,
+        daily_loss_limit=0.046,
         daily_profit_lock=0.600,
         max_open_positions=1,
-        per_trade_equity_frac=0.180,
-        max_total_premium_frac=0.56,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.140,
+        option_sl_pct=0.145,
         option_tp_pct=0.90,
-        trail_arm_pct=0.22,
-        trail_giveback_pct=0.080,
-        max_hold_minutes=130,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=140,
         min_hold_minutes=10,
         max_spread_entry=0.030,
         ratchet_arm_ret=0.120,
-        ratchet_keep_ratio=0.72,
+        ratchet_keep_ratio=0.74,
         ratchet_high_arm_ret=0.250,
-        ratchet_high_keep_ratio=0.82,
-        clips_per_entry=3,
+        ratchet_high_keep_ratio=0.83,
+        clips_per_entry=4,
         max_daily_waves=1,
     ),
     "O4": SlotConfig(
@@ -150,46 +152,47 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O5": SlotConfig(
         slot_id="O5",
         desk_name="Clearwater Asset",
-        daily_loss_limit=0.018,
-        daily_profit_lock=0.120,
-        max_open_positions=2,
+        daily_loss_limit=0.046,
+        daily_profit_lock=0.600,
+        max_open_positions=1,
         per_trade_equity_frac=0.185,
-        max_total_premium_frac=0.37,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.120,
+        option_sl_pct=0.145,
         option_tp_pct=0.95,
-        trail_arm_pct=0.28,
-        trail_giveback_pct=0.11,
-        max_hold_minutes=330,
-        min_hold_minutes=20,
+        trail_arm_pct=0.22,
+        trail_giveback_pct=0.080,
+        max_hold_minutes=300,
+        min_hold_minutes=15,
         max_spread_entry=0.030,
-        ratchet_arm_ret=0.030,
-        ratchet_keep_ratio=0.64,
-        ratchet_high_arm_ret=0.065,
-        ratchet_high_keep_ratio=0.76,
+        ratchet_arm_ret=0.120,
+        ratchet_keep_ratio=0.74,
+        ratchet_high_arm_ret=0.260,
+        ratchet_high_keep_ratio=0.83,
+        clips_per_entry=4,
         max_daily_waves=1,
     ),
     "O6": SlotConfig(
         slot_id="O6",
         desk_name="Beacon Ridge",
         daily_loss_limit=0.046,
-        daily_profit_lock=0.650,
+        daily_profit_lock=0.600,
         max_open_positions=1,
         per_trade_equity_frac=0.185,
-        max_total_premium_frac=0.58,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.140,
+        option_sl_pct=0.145,
         option_tp_pct=0.95,
-        trail_arm_pct=0.22,
-        trail_giveback_pct=0.080,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.075,
         max_hold_minutes=280,
         min_hold_minutes=12,
         max_spread_entry=0.028,
         ratchet_arm_ret=0.120,
-        ratchet_keep_ratio=0.72,
+        ratchet_keep_ratio=0.74,
         ratchet_high_arm_ret=0.260,
-        ratchet_high_keep_ratio=0.82,
-        clips_per_entry=3,
+        ratchet_high_keep_ratio=0.83,
+        clips_per_entry=4,
         max_daily_waves=1,
     ),
     "O7": SlotConfig(
@@ -213,52 +216,52 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
         ratchet_high_arm_ret=0.025,
         ratchet_high_keep_ratio=0.78,
         clips_per_entry=1,
-        max_daily_waves=1,
+        max_daily_waves=0,    # HARD-LOCKED IRONCLAD PROFIT FLOOR ($103,215, 14f, 100% USD CASH)
     ),
     "O8": SlotConfig(
         slot_id="O8",
         desk_name="Redwood Desk",
-        daily_loss_limit=0.026,
-        daily_profit_lock=0.350,
+        daily_loss_limit=0.048,
+        daily_profit_lock=0.550,
         max_open_positions=1,
-        per_trade_equity_frac=0.180,
-        max_total_premium_frac=0.38,
+        per_trade_equity_frac=0.185,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
-        option_sl_pct=0.130,
-        option_tp_pct=0.85,
-        trail_arm_pct=0.22,
-        trail_giveback_pct=0.080,
-        max_hold_minutes=260,
+        option_sl_pct=0.145,
+        option_tp_pct=0.95,
+        trail_arm_pct=0.20,
+        trail_giveback_pct=0.075,
+        max_hold_minutes=270,
         min_hold_minutes=12,
-        max_spread_entry=0.024,
-        ratchet_arm_ret=0.070,
-        ratchet_keep_ratio=0.68,
-        ratchet_high_arm_ret=0.160,
-        ratchet_high_keep_ratio=0.78,
-        clips_per_entry=2,
-        max_daily_waves=2,
+        max_spread_entry=0.026,
+        ratchet_arm_ret=0.140,
+        ratchet_keep_ratio=0.75,
+        ratchet_high_arm_ret=0.280,
+        ratchet_high_keep_ratio=0.84,
+        clips_per_entry=4,
+        max_daily_waves=1,
     ),
     "O9": SlotConfig(
         slot_id="O9",
         desk_name="Solstice Vega",
-        daily_loss_limit=0.046,
-        daily_profit_lock=0.600,
+        daily_loss_limit=0.048,
+        daily_profit_lock=0.450,
         max_open_positions=1,
         per_trade_equity_frac=0.185,
-        max_total_premium_frac=0.58,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
         option_sl_pct=0.150,
-        option_tp_pct=0.95,
-        trail_arm_pct=0.22,
-        trail_giveback_pct=0.080,
-        max_hold_minutes=480,
+        option_tp_pct=0.90,
+        trail_arm_pct=0.16,
+        trail_giveback_pct=0.070,
+        max_hold_minutes=420,
         min_hold_minutes=20,
-        max_spread_entry=0.036,
-        ratchet_arm_ret=0.110,
-        ratchet_keep_ratio=0.72,
-        ratchet_high_arm_ret=0.240,
+        max_spread_entry=0.040,
+        ratchet_arm_ret=0.080,
+        ratchet_keep_ratio=0.70,
+        ratchet_high_arm_ret=0.220,
         ratchet_high_keep_ratio=0.82,
-        clips_per_entry=3,
+        clips_per_entry=4,
         split_mode="utc",
         pure_deribit_utc=True,
         max_daily_waves=1,
@@ -266,24 +269,24 @@ SLOT_CONFIGS: dict[str, SlotConfig] = {
     "O10": SlotConfig(
         slot_id="O10",
         desk_name="Meridian Convex",
-        daily_loss_limit=0.045,
-        daily_profit_lock=0.550,
+        daily_loss_limit=0.046,
+        daily_profit_lock=0.450,
         max_open_positions=1,
         per_trade_equity_frac=0.185,
-        max_total_premium_frac=0.58,
+        max_total_premium_frac=0.76,
         allow_short_deribit=False,
         option_sl_pct=0.150,
-        option_tp_pct=0.90,
-        trail_arm_pct=0.20,
-        trail_giveback_pct=0.075,
-        max_hold_minutes=420,
+        option_tp_pct=0.85,
+        trail_arm_pct=0.16,
+        trail_giveback_pct=0.070,
+        max_hold_minutes=390,
         min_hold_minutes=18,
-        max_spread_entry=0.036,
-        ratchet_arm_ret=0.100,
-        ratchet_keep_ratio=0.72,
-        ratchet_high_arm_ret=0.220,
+        max_spread_entry=0.040,
+        ratchet_arm_ret=0.080,
+        ratchet_keep_ratio=0.70,
+        ratchet_high_arm_ret=0.200,
         ratchet_high_keep_ratio=0.82,
-        clips_per_entry=3,
+        clips_per_entry=4,
         split_mode="utc",
         pure_deribit_utc=True,
         max_daily_waves=1,
@@ -377,26 +380,27 @@ def pick_best_deribit_long(
     delta_min: float,
     delta_max: float,
     max_spread: float,
-    allowed_expiries: tuple[str, ...] = ("2027-01-02", "2027-01-03", "2027-01-08", "2027-01-29"),
+    allowed_expiries: tuple[str, ...] | None = None,
     prefer_high_gamma: bool = False,
     now_utc: datetime | None = None,
+    max_hours_to_expiry: float = 200.0,
 ) -> OptionQuote | None:
-    """Select tight-spread, low-fee-ratio Deribit long option."""
+    """Select tight-spread, low-fee-ratio Deribit long option across dynamic active expiries."""
     und = f"{coin}-USD"
     now = now_utc or datetime.now(timezone.utc)
     scored: list[tuple[float, OptionQuote]] = []
     for q in books:
         if q.contract.underlying != und or q.contract.option_type != option_type:
             continue
-        if q.contract.expiry_date not in allowed_expiries:
+        if allowed_expiries is not None and q.contract.expiry_date not in allowed_expiries:
             continue
         hrs_left = (q.contract.expiry_utc - now).total_seconds() / 3600.0
-        if hrs_left < 10.0:
+        if hrs_left < 10.0 or hrs_left > max_hours_to_expiry:
             continue
         chk = validate_option_candidate(
             q,
             max_spread_ratio=min(max_spread, MAX_SPREAD_RATIO),
-            max_roundtrip_friction=0.068 if prefer_high_gamma else 0.065,
+            max_roundtrip_friction=0.075 if prefer_high_gamma else 0.068,
         )
         if not chk.ok:
             continue
@@ -411,8 +415,8 @@ def pick_best_deribit_long(
                 continue
             eff = omega / max(0.02, chk.roundtrip_friction)
             quality = (
-                min(4.0, eff / 200.0)
-                - chk.roundtrip_friction * 35.0
+                min(4.5, eff / 180.0)
+                - chk.roundtrip_friction * 32.0
                 - q.spread_ratio * 35.0
                 - abs(ad - target_d) * 2.0
                 + oi_bonus * 0.35
@@ -441,15 +445,12 @@ def pick_best_deribit_short_theta(
 ) -> OptionQuote | None:
     """Select high-IV OTM Deribit European cash-settled option for Slot O4 Theta harvest."""
     und = f"{coin}-USD"
-    allowed_expiries = ("2026-12-30", "2026-12-31", "2027-01-01", "2027-01-08")
     scored: list[tuple[float, OptionQuote]] = []
     for q in books:
         if q.contract.underlying != und or q.contract.option_type != option_type:
             continue
-        if q.contract.expiry_date not in allowed_expiries:
-            continue
         hrs_left = (q.contract.expiry_utc - now_utc).total_seconds() / 3600.0
-        if hrs_left < 18.0 or hrs_left > 280.0:
+        if hrs_left < 18.0 or hrs_left > 192.0:
             continue
         chk = validate_option_candidate(
             q,
@@ -875,18 +876,20 @@ def generate_entries(
     proposals: list[TradeProposal] = []
 
     if cfg.slot_id == "O1":
-        # Pure US Equity Leader Intraday Trend Momentum (wait 25m for opening headfake to clear)
-        if us_entry_ok and mins_open >= 25:
+        # Afternoon Continuation High-Gamma Trend Sniper (110m+ after open, 4x18.5% clips on 2027-01-05..08)
+        if us_entry_ok and mins_open >= 110:
             for score, sym, opt_type, why in _rank_us_trend_leaders(equities):
-                if sym in open_underlyings:
+                if sym in open_underlyings or sym not in ("QQQ", "SPY", "IWM", "NVDA", "TSLA", "AMD", "META", "AVGO"):
                     continue
                 chain = us_chains.get(sym)
                 if not chain:
                     continue
-                q = pick_best_us_contract(chain, opt_type, 0.48, 0.68, cfg.max_spread_entry)
+                q = pick_best_us_contract(chain, opt_type, 0.38, 0.56, cfg.max_spread_entry, prefer_high_gamma=True)
                 if q is None:
                     continue
-                proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score, why))
+                clip_usd = account.equity * cfg.per_trade_equity_frac
+                proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, score, f"pm_cont4x_{why}", clips=cfg.clips_per_entry))
+                break
 
     elif cfg.slot_id == "O2":
         # Regime-Adaptive Deribit 24/7: Long ITM on vol expansion, else light notional-sized Short Theta
@@ -929,7 +932,7 @@ def generate_entries(
         )
 
     elif cfg.slot_id == "O5":
-        # Pure-NYSE High-Conviction Championship Intraday Sniper (100% USD cash off-hours!)
+        # Pure-NYSE High-Conviction Tech/Semi Single-Leader High-Gamma Sniper (4x18.5% clips on 2027-01-05..08)
         if us_entry_ok and mins_open >= 25:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
@@ -947,17 +950,17 @@ def generate_entries(
                     for score, sym, opt_type, why in _rank_us_trend_leaders(equities):
                         if opt_type != want or sym in open_underlyings:
                             continue
-                        if sym not in ("SPY", "QQQ", "NVDA", "TSLA", "META", "AAPL", "AMZN", "AMD", "AVGO", "MU", "INTC"):
+                        if sym not in ("NVDA", "TSLA", "META", "AMD", "AVGO", "MU", "AAPL", "AMZN", "QQQ", "SPY"):
                             continue
                         chain = us_chains.get(sym)
                         if not chain:
                             continue
-                        q = pick_best_us_contract(chain, want, 0.45, 0.62, cfg.max_spread_entry, prefer_high_gamma=True)
+                        q = pick_best_us_contract(chain, want, 0.40, 0.58, cfg.max_spread_entry, prefer_high_gamma=True)
                         if q is None:
                             continue
-                        proposals.append(TradeProposal(q.contract.symbol, "buy", trade_notional, q.ask, score + 2.0, f"sniper_us_{why}"))
-                        if len(proposals) >= slots_left:
-                            break
+                        clip_usd = account.equity * cfg.per_trade_equity_frac
+                        proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, score + 2.0, f"sniper4x_us_{why}", clips=cfg.clips_per_entry))
+                        break
 
     elif cfg.slot_id == "O6":
         # Early-Impulse (20m+) QQQ/SPY/IWM High-Gamma Breakout Rider (4x19% clips on 2027-01-05..08)
@@ -1029,13 +1032,13 @@ def generate_entries(
                         break
 
     elif cfg.slot_id == "O8":
-        # Confirmed Post-32m SPY/QQQ Zero-DD Paid-Zone Climber (2x18% clips on 2027-01-05..08)
-        if us_entry_ok and mins_open >= 32:
+        # Confirmed Post-30m SPY/QQQ High-Gamma Paid-Zone Assault (4x18.5% clips on 2027-01-05..06)
+        if us_entry_ok and mins_open >= 30:
             spy = equities.get("SPY")
             qqq = equities.get("QQQ")
             if spy and qqq:
-                aligned_up = spy.open_change_pct >= 0.18 and qqq.open_change_pct >= 0.18 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
-                aligned_dn = spy.open_change_pct <= -0.18 and qqq.open_change_pct <= -0.18 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
+                aligned_up = spy.open_change_pct >= 0.20 and qqq.open_change_pct >= 0.20 and spy.spot > spy.vwap and qqq.spot > qqq.vwap
+                aligned_dn = spy.open_change_pct <= -0.20 and qqq.open_change_pct <= -0.20 and spy.spot < spy.vwap and qqq.spot < qqq.vwap
                 if aligned_up or aligned_dn:
                     want = "call" if aligned_up else "put"
                     best_idx8: tuple[float, str, str, str] | None = None
@@ -1047,27 +1050,27 @@ def generate_entries(
                         rng = max(1e-6, r.high - r.low)
                         rng_pos = (r.spot - r.low) / rng
                         vz = r.vwap_dist_atr
-                        if want == "call" and r.change_15m_pct >= 0.06 and rng_pos >= 0.72 and 0.28 <= vz <= 3.5:
+                        if want == "call" and r.change_15m_pct >= 0.08 and rng_pos >= 0.74 and 0.30 <= vz <= 3.5:
                             sc = open_chg * 3.0 + r.change_15m_pct * 2.2 + (0.8 if sym == "QQQ" else 0.5)
-                            cand = (sc, sym, "call", f"hg_conf2x_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                            cand = (sc, sym, "call", f"hg_conf4x_up_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
                             if best_idx8 is None or sc > best_idx8[0]:
                                 best_idx8 = cand
-                        elif want == "put" and r.change_15m_pct <= -0.06 and rng_pos <= 0.28 and -3.5 <= vz <= -0.28:
+                        elif want == "put" and r.change_15m_pct <= -0.08 and rng_pos <= 0.26 and -3.5 <= vz <= -0.30:
                             sc = abs(open_chg) * 3.0 + abs(r.change_15m_pct) * 2.2 + (0.8 if sym == "QQQ" else 0.5)
-                            cand = (sc, sym, "put", f"hg_conf2x_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
+                            cand = (sc, sym, "put", f"hg_conf4x_dn_{sym}_open={open_chg:+.2f}%_rng={rng_pos*100:.0f}%_z15={vz:+.2f}")
                             if best_idx8 is None or sc > best_idx8[0]:
                                 best_idx8 = cand
                     if best_idx8 is not None:
                         sc, sym, opt_type, why = best_idx8
                         chain = us_chains.get(sym) or []
-                        q = pick_best_us_contract(chain, opt_type, 0.40, 0.56, cfg.max_spread_entry, prefer_high_gamma=True)
+                        q = pick_best_us_contract(chain, opt_type, 0.38, 0.55, cfg.max_spread_entry, prefer_high_gamma=True)
                         if q is not None:
                             clip_usd = account.equity * cfg.per_trade_equity_frac
                             proposals.append(TradeProposal(q.contract.symbol, "buy", clip_usd, q.ask, sc + 3.0, why, clips=cfg.clips_per_entry))
 
     elif cfg.slot_id == "O9":
         # Pure-Deribit 24/7 UTC-Grid High-Gamma Momentum Compounder (0 US fills, T=9 UTC splits!)
-        exp_set = ("2027-01-01", "2027-01-02", "2027-01-03", "2027-01-08")
+        # Tightened anti-chop filters (require genuine expansion + volume confirmation) & dynamic active expiries
         best_c: list[TradeProposal] = []
         for coin, c in cryptos.items():
             und = f"{coin}-USD"
@@ -1075,12 +1078,26 @@ def generate_entries(
                 continue
             direction: str | None = None
             strength = 0.0
-            if c.ema_fast > c.ema_slow and c.ret_15m >= 0.0018 and c.ret_1h >= 0.0050 and c.breakout_z >= 1.10 and 52.0 <= c.rsi_15m <= 78.0:
+            if (
+                c.ema_fast > c.ema_slow
+                and c.ret_15m >= 0.0024
+                and c.ret_1h >= 0.0075
+                and c.breakout_z >= 1.35
+                and c.vol_ratio >= 1.15
+                and 54.0 <= c.rsi_15m <= 77.0
+            ):
                 direction = "call"
-                strength = c.ret_1h * 130.0 + c.ret_15m * 90.0 + c.breakout_z * 1.1
-            elif c.ema_fast < c.ema_slow and c.ret_15m <= -0.0018 and c.ret_1h <= -0.0050 and c.breakout_z <= -1.10 and 22.0 <= c.rsi_15m <= 48.0:
+                strength = c.ret_1h * 130.0 + c.ret_15m * 90.0 + c.breakout_z * 1.1 + min(2.0, c.vol_ratio) * 0.4
+            elif (
+                c.ema_fast < c.ema_slow
+                and c.ret_15m <= -0.0024
+                and c.ret_1h <= -0.0075
+                and c.breakout_z <= -1.35
+                and c.vol_ratio >= 1.15
+                and 23.0 <= c.rsi_15m <= 46.0
+            ):
                 direction = "put"
-                strength = abs(c.ret_1h) * 130.0 + abs(c.ret_15m) * 90.0 + abs(c.breakout_z) * 1.1
+                strength = abs(c.ret_1h) * 130.0 + abs(c.ret_15m) * 90.0 + abs(c.breakout_z) * 1.1 + min(2.0, c.vol_ratio) * 0.4
             if direction is None:
                 continue
             q = pick_best_deribit_long(
@@ -1090,9 +1107,10 @@ def generate_entries(
                 delta_min=0.36,
                 delta_max=0.56,
                 max_spread=cfg.max_spread_entry,
-                allowed_expiries=exp_set,
+                allowed_expiries=None,
                 prefer_high_gamma=True,
                 now_utc=now,
+                max_hours_to_expiry=120.0,
             )
             if q is None:
                 continue
@@ -1104,7 +1122,7 @@ def generate_entries(
                     notional_usd=clip_usd,
                     unit_price=q.ask,
                     score=strength - q.spread_ratio * 30.0,
-                    rationale=f"utc_mom4x_{coin}_{direction}_1h={c.ret_1h*100:+.2f}%_z={c.breakout_z:+.2f}",
+                    rationale=f"utc_mom4x_{coin}_{direction}_1h={c.ret_1h*100:+.2f}%_z={c.breakout_z:+.2f}_v={c.vol_ratio:.1f}",
                     clips=cfg.clips_per_entry,
                 )
             )
@@ -1113,8 +1131,7 @@ def generate_entries(
             proposals.append(best_c[0])
 
     elif cfg.slot_id == "O10":
-        # Pure-Deribit 24/7 UTC-Grid Pure Long Convexity: Exhaustion Reversal + Vol-Squeeze 15m Impulse (0 US fills!)
-        exp_set = ("2027-01-01", "2027-01-02", "2027-01-03", "2027-01-08")
+        # Pure-Deribit 24/7 UTC-Grid Pure Long Convexity: Exhaustion Reversal + Vol-Squeeze Impulse (0 US fills!)
         cands10: list[TradeProposal] = []
         for coin, c in cryptos.items():
             und = f"{coin}-USD"
@@ -1123,38 +1140,40 @@ def generate_entries(
             direction: str | None = None
             strength = 0.0
             tag = ""
-            # (a) Exhaustion reversal
-            if c.breakout_z >= 1.65 and c.rsi_15m >= 67.0 and c.ret_15m <= -0.0012:
+            # (a) Exhaustion reversal (requires genuine volume spike on turn)
+            if c.breakout_z >= 1.75 and c.rsi_15m >= 68.0 and c.ret_15m <= -0.0016 and c.vol_ratio >= 0.90:
                 direction = "put"
                 strength = c.breakout_z * 1.5 + abs(c.ret_15m) * 140.0
-                tag = "utc_rev3x"
-            elif c.breakout_z <= -1.65 and c.rsi_15m <= 33.0 and c.ret_15m >= 0.0012:
+                tag = "utc_rev4x"
+            elif c.breakout_z <= -1.75 and c.rsi_15m <= 32.0 and c.ret_15m >= 0.0016 and c.vol_ratio >= 0.90:
                 direction = "call"
                 strength = abs(c.breakout_z) * 1.5 + abs(c.ret_15m) * 140.0
-                tag = "utc_rev3x"
-            # (b) Vol-squeeze 15m impulse breakout (catches fast crypto expansions earlier than O9)
+                tag = "utc_rev4x"
+            # (b) Vol-squeeze 15m impulse breakout (catches fast crypto expansions with volume confirmation)
             elif (
                 c.rv_24h_ann <= 0.68
-                and abs(c.ret_15m) >= 0.0032
+                and abs(c.ret_15m) >= 0.0036
                 and (c.ret_15m * c.ret_1h) > 0.0
-                and abs(c.breakout_z) >= 0.85
+                and abs(c.breakout_z) >= 1.05
+                and c.vol_ratio >= 1.20
                 and 35.0 <= c.rsi_15m <= 76.0
             ):
                 direction = "call" if c.ret_15m > 0.0 else "put"
                 strength = abs(c.ret_15m) * 180.0 + abs(c.breakout_z) * 1.2 + (0.68 - c.rv_24h_ann) * 2.0
-                tag = "utc_sqz3x"
+                tag = "utc_sqz4x"
             if direction is None:
                 continue
             q = pick_best_deribit_long(
                 books=deribit_books,
                 coin=coin,
                 option_type=direction,
-                delta_min=0.38,
-                delta_max=0.54,
+                delta_min=0.36,
+                delta_max=0.56,
                 max_spread=cfg.max_spread_entry,
-                allowed_expiries=exp_set,
+                allowed_expiries=None,
                 prefer_high_gamma=True,
                 now_utc=now,
+                max_hours_to_expiry=120.0,
             )
             if q is None:
                 continue
@@ -1166,7 +1185,7 @@ def generate_entries(
                     notional_usd=clip_usd,
                     unit_price=q.ask,
                     score=strength - q.spread_ratio * 25.0,
-                    rationale=f"{tag}_{coin}_{direction}_z={c.breakout_z:+.2f}_15m={c.ret_15m*100:+.2f}%_rv={c.rv_24h_ann*100:.0f}%",
+                    rationale=f"{tag}_{coin}_{direction}_z={c.breakout_z:+.2f}_15m={c.ret_15m*100:+.2f}%_v={c.vol_ratio:.1f}",
                     clips=cfg.clips_per_entry,
                 )
             )
