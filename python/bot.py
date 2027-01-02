@@ -214,7 +214,7 @@ class SlotRunner:
             chk = validate_option_candidate(
                 q,
                 max_spread_ratio=self.cfg.max_spread_entry,
-                max_roundtrip_friction=0.08 if allow_short else 0.065,
+                max_roundtrip_friction=0.08 if allow_short else 0.075,
                 allow_short=allow_short,
             )
             if not chk.ok:
@@ -390,12 +390,16 @@ class SlotRunner:
                     for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
                         if sym not in priority:
                             priority.append(sym)
-                elif self.cfg.slot_id == "O8" and mins_open_now >= 32:
+                elif self.cfg.slot_id == "O8" and mins_open_now >= 30:
                     for idx_sym in ("QQQ", "SPY"):
                         r = equities.get(idx_sym)
                         if r and abs(r.open_change_pct) >= 0.16:
                             priority.append(idx_sym)
-                elif self.cfg.slot_id in ("O1", "O5") and mins_open_now >= 25:
+                elif self.cfg.slot_id == "O5" and mins_open_now >= 25:
+                    for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
+                        if sym not in priority:
+                            priority.append(sym)
+                elif self.cfg.slot_id == "O1" and mins_open_now >= 110:
                     for _, sym, _, _ in _rank_us_trend_leaders(equities)[:3]:
                         if sym not in priority:
                             priority.append(sym)
