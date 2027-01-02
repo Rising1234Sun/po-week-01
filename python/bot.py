@@ -90,12 +90,14 @@ class SlotRunner:
         commit8: str,
         state_path: Path,
         poll_sec: int = 60,
+        agent_handle: str = "",
     ):
         self.cfg = cfg
         self.client = client
         self.commit8 = commit8.lower()
         self.state_path = state_path
         self.poll_sec = poll_sec
+        self.agent_handle = agent_handle.strip()
 
         self.seq_ref: list[int] = [int(time.time())]
         self.pos_meta: dict[str, dict[str, Any]] = {}
@@ -188,6 +190,13 @@ class SlotRunner:
         if now_s - self.audit_ts > 240.0:
             try:
                 self.audit_cache = audit_order_tagging_full(self.client, self.commit8)
+                if self.agent_handle:
+                    try:
+                        win = self.client.get_window(self.agent_handle)
+                        wf = int(((win.get("gates") or {}).get("window_fills")) or 0)
+                        self.audit_cache["window_fills"] = wf
+                    except Exception:
+                        pass
                 self.audit_ts = now_s
             except Exception as exc:
                 self._log(f"WARN order audit refresh: {exc}")
@@ -439,11 +448,16 @@ class SlotRunner:
                 now_utc=now_utc,
             )
 
-        # Final-day micro fill safeguard if somehow < MIN_RACE_FILLS near end of race
+        # Final-day micro fill safeguard ONLY after 19:45 UTC if true window_fills < MIN_RACE_FILLS
+        eff_fills = max(
+            int(self.audit_cache.get("option_fills", 0)),
+            int(self.audit_cache.get("window_fills", 0)),
+        )
         if (
             not proposals
-            and int(self.audit_cache.get("option_fills", 0)) < MIN_RACE_FILLS
-            and now_utc >= datetime(2027, 1, 4, 15, 30, 0, tzinfo=timezone.utc)
+            and self.cfg.max_daily_waves > 0
+            and eff_fills < MIN_RACE_FILLS
+            and now_utc >= datetime(2027, 1, 4, 19, 45, 0, tzinfo=timezone.utc)
             and len(positions) == 0
         ):
             if self.cfg.pure_deribit_utc:
@@ -580,6 +594,7 @@ def main() -> int:
     state_file = Path(os.environ.get("STATE_FILE", f"./.state_{slot_id}.json")).resolve()
     run_once = os.environ.get("ONCE", "") == "1"
 
+    agent_handle = os.environ.get("AGENT_HANDLE", "").strip()
     client = PredictedClient(api_key=api_key, base_url=base_url)
     runner = SlotRunner(
         cfg=SLOT_CONFIGS[slot_id],
@@ -587,6 +602,7 @@ def main() -> int:
         commit8=commit8,
         state_path=state_file,
         poll_sec=poll_sec,
+        agent_handle=agent_handle,
     )
     return runner.run_forever(run_once=run_once)
 
