@@ -282,7 +282,12 @@ class SlotRunner:
             self._save_state()
             return
 
-        # 4. Daily Drawdown Circuit Breaker: FLATTEN ALL TO CASH FIRST, THEN FREEZE!
+        # 4. If already halted for today and already flat in cash, return cleanly without burning API calls
+        if self.risk.is_halted_for_today() and not open_syms:
+            self._save_state()
+            return
+
+        # 5. Daily Drawdown Circuit Breaker: FLATTEN ALL TO CASH FIRST, THEN FREEZE!
         if day_ret <= -self.cfg.daily_loss_limit:
             self._log(f"DD_BREAKER_TRIGGERED ({day_ret*100:+.2f}% <= -{self.cfg.daily_loss_limit*100:.2f}%): flattening BEFORE freeze")
             all_flat, sent = flatten_all_positions_verified(self.client, self.commit8, self.seq_ref)
