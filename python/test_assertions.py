@@ -199,11 +199,13 @@ def test_calendar_bsm_and_mppm() -> None:
     assert drs_utc.split_day == "2027-01-01" and drs_utc.is_halted_for_today() is False and drs_utc.waves_today == 0
     assert drs_utc.split_open_equity == 104_500.0 and drs_utc.split_peak_equity == 104_500.0
 
-    # Verify v8 Barbell Floor & Anti-Whipsaw invariants
+    # Verify v9 Ironclad Cash Floor Lock on O7 & Paid-Zone Convexity invariants
     assert SLOT_CONFIGS["O7"].daily_loss_limit <= 0.008, "O7 must remain ironclad profit floor"
+    assert SLOT_CONFIGS["O7"].max_daily_waves == 0, "O7 must be hard-locked in 100% USD cash floor"
     assert SLOT_CONFIGS["O7"].clips_per_entry == 1 and SLOT_CONFIGS["O7"].per_trade_equity_frac <= 0.13
-    for hg_sid in ("O3", "O6", "O8", "O9", "O10"):
-        assert SLOT_CONFIGS[hg_sid].option_sl_pct >= 0.12, f"{hg_sid} option_sl_pct too tight for spreads"
+    for hg_sid in ("O1", "O3", "O5", "O6", "O8", "O9", "O10"):
+        assert SLOT_CONFIGS[hg_sid].option_sl_pct >= 0.14, f"{hg_sid} option_sl_pct too tight for spreads"
+        assert SLOT_CONFIGS[hg_sid].clips_per_entry == 4, f"{hg_sid} must deploy 4x18.5% final-48h clips"
     assert SLOT_CONFIGS["O10"].allow_short_deribit is False, "O10 must be pure long convexity"
 
     # Verify evaluate_exits unwinds legacy short on O10 & enforces 3-min spread-noise buffer on O6
@@ -224,15 +226,18 @@ def test_calendar_bsm_and_mppm() -> None:
     ex_o6_5m = evaluate_exits(SLOT_CONFIGS["O6"], [p_o6_5m], {"SPY270105C00735000": {"opened_ts": now_t.timestamp() - 300.0, "peak_pnl_pct": 0.0}}, {}, {}, now_t)
     assert len(ex_o6_5m) == 1 and ex_o6_5m[0].reason.startswith("option_stop_loss_")
 
-    # Verify O10 generate_entries runs cleanly with CryptoSignalRow (no attribute error on rv_24h_ann)
+    # Verify O10 generate_entries runs cleanly with CryptoSignalRow & dynamic active expiries (e.g. 4JAN27!)
     from strategies import generate_entries
-    c_eth = parse_contract("ETH_USDC-3JAN27-1600-C")
+    c_eth = parse_contract("ETH_USDC-4JAN27-1520-P")
     assert c_eth is not None
-    q_eth = OptionQuote(c_eth, 29.5, 30.0, 50.0, 50.0, 0.62, 0.48, 0.004, -10.0, 1.2, 1600.0, 500.0, 200.0, 2.0)
-    csig_sqz = CryptoSignalRow("ETH", 1600.0, 0.0040, 0.0065, 0.012, 0.02, 0.48, 0.52, 1598.0, 1592.0, 62.0, 1.8, 1.10)
+    q_eth = OptionQuote(c_eth, 25.8, 26.4, 50.0, 50.0, 0.66, -0.47, 0.004, -10.0, 1.2, 1525.0, 500.0, 200.0, 2.0)
+    csig_sqz = CryptoSignalRow("ETH", 1525.0, -0.0042, -0.0085, -0.015, -0.05, 0.48, 0.56, 1520.0, 1532.0, 42.0, 1.45, -1.45)
     acct_t = AccountSnapshot(100_000.0, 100_000.0, 200_000.0, 0, 0, 0, 0, 0, 0, 4, {})
-    props_o10 = generate_entries(SLOT_CONFIGS["O10"], acct_t, [], {}, {}, {"ETH": csig_sqz}, [q_eth], 0, now_utc=now_t)
-    assert len(props_o10) == 1 and props_o10[0].symbol == "ETH_USDC-3JAN27-1600-C" and props_o10[0].clips == 3
+    now_jan2 = datetime(2027, 1, 2, 14, 0, tzinfo=timezone.utc)
+    props_o10 = generate_entries(SLOT_CONFIGS["O10"], acct_t, [], {}, {}, {"ETH": csig_sqz}, [q_eth], 0, now_utc=now_jan2)
+    assert len(props_o10) == 1 and props_o10[0].symbol == "ETH_USDC-4JAN27-1520-P" and props_o10[0].clips == 4
+    props_o9 = generate_entries(SLOT_CONFIGS["O9"], acct_t, [], {}, {}, {"ETH": csig_sqz}, [q_eth], 0, now_utc=now_jan2)
+    assert len(props_o9) == 1 and props_o9[0].symbol == "ETH_USDC-4JAN27-1520-P" and props_o9[0].clips == 4
 
     # Verify cash-banked-after-armed-peak guard locks winning day (e.g. O9 +10.23% after +11.93% peak)
     drs_o9 = DailyRiskState("2026-12-31", 100_771.23, 112_789.63, split_mode="utc")
